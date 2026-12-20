@@ -1,0 +1,18 @@
+{
+  "name": "Phantom Novels",
+  "short_name": "Phantom Novels",
+  "description": "Read beyond the ordinary.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0c0b16",
+  "theme_color": "#0c0b16",
+  "icons": [
+    {
+      "src": "/phantom-icon.svg",
+      "type": "image/svg+xml",
+      "sizes": "any",
+      "purpose": "any"
+    }
+  ]
+}
