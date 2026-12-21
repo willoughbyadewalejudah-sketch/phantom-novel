@@ -9,10 +9,10 @@
   "theme_color": "#0c0b16",
   "icons": [
     {
-      "src": "/phantom-icon.svg",
-      "type": "image/svg+xml",
-      "sizes": "any",
-      "purpose": "any"
+      "src": "/resources/phantom-novels-icon.png",
+      "type": "image/png",
+      "sizes": "96x96",
+      "purpose": "any maskable"
     }
   ]
 }
