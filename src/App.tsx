@@ -149,6 +149,9 @@ export default function App() {
   const [writerTags, setWriterTags] = useState('');
   const [adminQueue, setAdminQueue] = useState<Comic[]>([]);
   const [adminPin, setAdminPin] = useState('');
+  const [groqKeyInput, setGroqKeyInput] = useState('');
+  const [groqKeyConfigured, setGroqKeyConfigured] = useState(false);
+  const [groqKeySaving, setGroqKeySaving] = useState(false);
   const [adminAiGenres, setAdminAiGenres] = useState<string[]>(['Fantasy']);
   const [adminAiPremise, setAdminAiPremise] = useState('');
   const [adminAiChapterCount, setAdminAiChapterCount] = useState(10);
@@ -836,8 +839,21 @@ export default function App() {
       else await api.post('/api/admin/pin-verify',{pin:pinInput});
       setAdminPin(pinInput); setPinVerified(true); setPinGateOpen(false); setPage('admin');
       window.scrollTo({top:0,behavior:'smooth'}); await loadQueue(pinInput);
+      try { const keyStatus=await api.get('/api/admin/groq-key-status'); setGroqKeyConfigured(Boolean(keyStatus.data.configured)); } catch { setGroqKeyConfigured(false); }
     }
     catch(error){notify(error instanceof Error?error.message:'PIN check failed.');}
+  }
+  async function saveGroqKey() {
+    const value=groqKeyInput.trim();
+    if (!value) { notify('Enter your Groq API key first.'); return; }
+    if (!pinVerified) { notify('Verify your Admin PIN first.'); return; }
+    setGroqKeySaving(true);
+    try {
+      await api.post('/api/admin/groq-key',{pin:adminPin,apiKey:value});
+      setGroqKeyInput(''); setGroqKeyConfigured(true);
+      notify('Groq API key saved securely. The key itself is not shown again.');
+    } catch(error) { notify(error instanceof Error?error.message:'Could not save the Groq API key.'); }
+    finally { setGroqKeySaving(false); }
   }
   async function changeAdminPin() {
     if (!/^\d{6,12}$/.test(newPin)) { notify('New PIN must contain 6 to 12 digits.'); return; }
@@ -1881,6 +1897,15 @@ export default function App() {
                       Unlimited owner privileges are active for this account.
                     </span>
                   </div>
+                </div>
+                <div className="pin-card admin-ai-card">
+                  <h3><ShieldCheck size={18} /> Groq API key</h3>
+                  <p>Enter your key here. It is sent directly to the private server and stored encrypted in Supabase Vault. It is never saved in this browser or shown back on screen.</p>
+                  <label>Groq API key
+                    <input type="password" value={groqKeyInput} onChange={event=>setGroqKeyInput(event.target.value)} placeholder="Paste your gsk_ key here" autoComplete="new-password" spellCheck={false} autoCapitalize="none" />
+                  </label>
+                  <button className="gold-btn" onClick={saveGroqKey} disabled={groqKeySaving || !pinVerified || !groqKeyInput.trim()}>{groqKeySaving?'Saving securely…':'Save Groq API key'}</button>
+                  <p className="muted">{groqKeyConfigured?'A Groq key is securely connected.':'No Groq key has been saved yet.'}</p>
                 </div>
                 <div className="pin-card admin-ai-card">
                   <h3><Sparkles size={18} /> Groq AI Story Factory</h3>
