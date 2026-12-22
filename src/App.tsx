@@ -827,18 +827,32 @@ export default function App() {
   }
   async function importLegacyStories() {
     if (!isOwner || !pinVerified || !adminPin) { notify('Verify the owner PIN before importing.'); return; }
-    const confirmed = window.confirm('Import every published story, its chapters, book covers and comic panels from the old Phantom Novels app? Existing records will be updated only when their legacy IDs match.');
+    const confirmed = window.confirm('Import every published story, its chapters, book covers and comic panels from the old Phantom Novels app?');
     if (!confirmed) return;
     setLegacyImportBusy(true);
-    setLegacyImportReport('Connecting to the old Phantom Novels library…');
+    let offset = 0;
+    let total = 0;
+    let imported = 0;
+    const reports: string[] = [];
     try {
-      const result = await api.post('/api/internal/import-legacy',{pin:adminPin,offset:0,limit:3});
-      const data=result.data;
-      setLegacyImportReport('Imported '+data.processed+' of '+data.totalPublicStories+' public stories in this batch. '+(data.hasMore?'Run Import again to continue.':'All public stories have been processed.')+' '+(data.results||[]).map((item:any)=>item.title+': '+(item.ok?'✓ '+item.chapters+' chapters, '+item.panels+' panels':'not imported — '+item.reason)).join(' · '));
+      let hasMore = true;
+      while (hasMore) {
+        setLegacyImportReport('Importing batch starting at story '+(offset+1)+'… '+imported+' of '+total+' completed.');
+        const result = await api.post('/api/internal/import-legacy',{pin:adminPin,offset,limit:3});
+        const data = result.data;
+        total = Number(data.totalPublicStories || 0);
+        imported += Number(data.processed || 0);
+        for (const item of data.results || []) reports.push(item.title+': '+(item.ok?'✓ '+item.chapters+' chapters, '+item.panels+' panels'+(item.panelFailures?' ('+item.panelFailures+' panel images need retry)':''):'not imported — '+item.reason));
+        hasMore = Boolean(data.hasMore) && Number(data.processed)>0;
+        offset += Number(data.processed || 0);
+        if (hasMore) await new Promise(resolve => window.setTimeout(resolve,250));
+      }
       const refreshed=await api.get('/api/comics');
       setComics(refreshed.data.items||[]);
+      setLegacyImportReport('Finished: processed '+imported+' of '+total+' public stories. '+reports.join(' · '));
+      notify('Legacy story import finished.');
     } catch(error) {
-      setLegacyImportReport(error instanceof Error?error.message:'The legacy import could not be completed.');
+      setLegacyImportReport('Stopped after '+imported+' stories. '+(error instanceof Error?error.message:'The legacy import could not be completed.')+' Press Import again to retry.');
     } finally { setLegacyImportBusy(false); }
   }
   async function openAdminGate() {
