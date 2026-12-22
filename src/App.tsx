@@ -148,6 +148,8 @@ export default function App() {
   const [writerGenre, setWriterGenre] = useState<string[]>(['Fantasy']);
   const [writerTags, setWriterTags] = useState('');
   const [adminQueue, setAdminQueue] = useState<Comic[]>([]);
+  const [legacyImportBusy, setLegacyImportBusy] = useState(false);
+  const [legacyImportReport, setLegacyImportReport] = useState('');
   const [adminPin, setAdminPin] = useState('');
   const [adminAiGenres, setAdminAiGenres] = useState<string[]>(['Fantasy']);
   const [adminAiPremise, setAdminAiPremise] = useState('');
@@ -822,6 +824,22 @@ export default function App() {
         error instanceof Error ? error.message : 'Moderation action failed.'
       );
     }
+  }
+  async function importLegacyStories() {
+    if (!isOwner || !pinVerified || !adminPin) { notify('Verify the owner PIN before importing.'); return; }
+    const confirmed = window.confirm('Import every published story, its chapters, book covers and comic panels from the old Phantom Novels app? Existing records will be updated only when their legacy IDs match.');
+    if (!confirmed) return;
+    setLegacyImportBusy(true);
+    setLegacyImportReport('Connecting to the old Phantom Novels library…');
+    try {
+      const result = await api.post('/api/internal/import-legacy',{pin:adminPin,offset:0,limit:3});
+      const data=result.data;
+      setLegacyImportReport('Imported '+data.processed+' of '+data.totalPublicStories+' public stories in this batch. '+(data.hasMore?'Run Import again to continue.':'All public stories have been processed.')+' '+(data.results||[]).map((item:any)=>item.title+': '+(item.ok?'✓ '+item.chapters+' chapters, '+item.panels+' panels':'not imported — '+item.reason)).join(' · '));
+      const refreshed=await api.get('/api/comics');
+      setComics(refreshed.data.items||[]);
+    } catch(error) {
+      setLegacyImportReport(error instanceof Error?error.message:'The legacy import could not be completed.');
+    } finally { setLegacyImportBusy(false); }
   }
   async function openAdminGate() {
     if (!isOwner) { notify('Owner access only.'); return; }
@@ -1911,6 +1929,12 @@ export default function App() {
                   )}
                   {adminAiPublished && <div className="owner-banner"><Check size={18}/><div><b>{adminAiTitle}</b><span>{adminAiOutline.length} chapters published on Phantom Novels.</span></div></div>}
                   {adminAiCoverPrompt && <details className="ai-cover-concept"><summary>Generated book-cover concept (text prompt)</summary><p>{adminAiCoverPrompt}</p><small>Groq creates the cover concept text, not the image itself. No Gemini image generator is used.</small></details>}
+                </div>
+                <div className="pin-card">
+                  <h3>Legacy story migration</h3>
+                  <p>Transfer published stories, chapters, book covers and comic panels from the original Phantom Novels app into this replacement.</p>
+                  <button className="gold-btn" onClick={importLegacyStories} disabled={legacyImportBusy || !pinVerified}>{legacyImportBusy ? 'Importing…' : 'Import old stories and covers'}</button>
+                  {legacyImportReport && <p className="ai-progress" role="status">{legacyImportReport}</p>}
                 </div>
                 <div className="section-title">
                   <h2>Story review queue</h2>
