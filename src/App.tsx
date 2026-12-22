@@ -148,8 +148,6 @@ export default function App() {
   const [writerGenre, setWriterGenre] = useState<string[]>(['Fantasy']);
   const [writerTags, setWriterTags] = useState('');
   const [adminQueue, setAdminQueue] = useState<Comic[]>([]);
-  const [legacyImportBusy, setLegacyImportBusy] = useState(false);
-  const [legacyImportReport, setLegacyImportReport] = useState('');
   const [adminPin, setAdminPin] = useState('');
   const [adminAiGenres, setAdminAiGenres] = useState<string[]>(['Fantasy']);
   const [adminAiPremise, setAdminAiPremise] = useState('');
@@ -824,36 +822,6 @@ export default function App() {
         error instanceof Error ? error.message : 'Moderation action failed.'
       );
     }
-  }
-  async function importLegacyStories() {
-    if (!isOwner || !pinVerified || !adminPin) { notify('Verify the owner PIN before importing.'); return; }
-    const confirmed = window.confirm('Import every published story, its chapters, book covers and comic panels from the old Phantom Novels app?');
-    if (!confirmed) return;
-    setLegacyImportBusy(true);
-    let offset = 0;
-    let total = 0;
-    let imported = 0;
-    const reports: string[] = [];
-    try {
-      let hasMore = true;
-      while (hasMore) {
-        setLegacyImportReport('Importing batch starting at story '+(offset+1)+'… '+imported+' of '+total+' completed.');
-        const result = await api.post('/api/internal/import-legacy',{pin:adminPin,offset,limit:3});
-        const data = result.data;
-        total = Number(data.totalPublicStories || 0);
-        imported += Number(data.processed || 0);
-        for (const item of data.results || []) reports.push(item.title+': '+(item.ok?'✓ '+item.chapters+' chapters, '+item.panels+' panels'+(item.panelFailures?' ('+item.panelFailures+' panel images need retry)':''):'not imported — '+item.reason));
-        hasMore = Boolean(data.hasMore) && Number(data.processed)>0;
-        offset += Number(data.processed || 0);
-        if (hasMore) await new Promise(resolve => window.setTimeout(resolve,250));
-      }
-      const refreshed=await api.get('/api/comics');
-      setComics(refreshed.data.items||[]);
-      setLegacyImportReport('Finished: processed '+imported+' of '+total+' public stories. '+reports.join(' · '));
-      notify('Legacy story import finished.');
-    } catch(error) {
-      setLegacyImportReport('Stopped after '+imported+' stories. '+(error instanceof Error?error.message:'The legacy import could not be completed.')+' Press Import again to retry.');
-    } finally { setLegacyImportBusy(false); }
   }
   async function openAdminGate() {
     if (!isOwner) { notify('Owner access only.'); return; }
@@ -1943,12 +1911,6 @@ export default function App() {
                   )}
                   {adminAiPublished && <div className="owner-banner"><Check size={18}/><div><b>{adminAiTitle}</b><span>{adminAiOutline.length} chapters published on Phantom Novels.</span></div></div>}
                   {adminAiCoverPrompt && <details className="ai-cover-concept"><summary>Generated book-cover concept (text prompt)</summary><p>{adminAiCoverPrompt}</p><small>Groq creates the cover concept text, not the image itself. No Gemini image generator is used.</small></details>}
-                </div>
-                <div className="pin-card">
-                  <h3>Legacy story migration</h3>
-                  <p>Transfer published stories, chapters, book covers and comic panels from the original Phantom Novels app into this replacement.</p>
-                  <button className="gold-btn" onClick={importLegacyStories} disabled={legacyImportBusy || !pinVerified}>{legacyImportBusy ? 'Importing…' : 'Import old stories and covers'}</button>
-                  {legacyImportReport && <p className="ai-progress" role="status">{legacyImportReport}</p>}
                 </div>
                 <div className="section-title">
                   <h2>Story review queue</h2>
