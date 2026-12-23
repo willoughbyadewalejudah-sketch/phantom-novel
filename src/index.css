@@ -1187,3 +1187,67 @@ button {
 .recommendation-shell{min-height:100vh;padding:0;background:#050505;color:#f7f5f2}.recommendation-main{max-width:760px;min-height:100vh;margin:0 auto;padding:30px 15px 45px;background:linear-gradient(180deg,#777b62 0,#26291f 13%,#050505 32%,#050505 100%)}.recommendation-screen{width:100%;max-width:730px;margin:0 auto}.recommendation-topline{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:2px 0 28px;padding:0 14px}.recommendation-topline span{font-size:14px;letter-spacing:.6px;color:#d8d9ce}.recommendation-topline h1{font:800 30px 'Manrope',sans-serif;margin:13px 0 0;color:#fff}.recommendation-actions{display:flex;gap:10px}.recommendation-actions button{width:56px;height:56px;border:0;border-radius:50%;background:#ffffff24;color:#fff;display:grid;place-items:center}.recommendation-cover-rail{display:flex;align-items:center;justify-content:center;gap:20px;overflow-x:auto;scrollbar-width:none;padding:10px 0 18px;min-height:315px}.recommendation-cover-rail::-webkit-scrollbar{display:none}.recommendation-cover{flex:0 0 142px;height:218px;padding:0;border:0;border-radius:12px;overflow:hidden;background:#191919;opacity:.8;transform:scale(.88);transition:transform .22s,opacity .22s}.recommendation-cover.featured{flex-basis:185px;height:292px;opacity:1;transform:scale(1);box-shadow:0 16px 40px #0009}.recommendation-cover img{width:100%;height:100%;object-fit:cover;display:block}.recommendation-cover-placeholder{height:100%;width:100%;padding:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;background:linear-gradient(145deg,#514d39,#25221e 58%,#111)}.recommendation-cover-placeholder b{font:700 14px 'DM Serif Display',serif}.recommendation-featured-title{text-align:center;padding:10px 8px 28px}.recommendation-featured-title h2{font:800 30px 'Manrope',sans-serif;margin:0 0 18px;text-transform:uppercase;letter-spacing:.4px}.recommendation-featured-title div{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:9px;color:#a6a6a6;font-size:13px}.recommendation-featured-title i{font-style:normal;color:#6d6d6d}.recommendation-synopsis-card,.recommendation-preview-card{background:#202020;border-radius:27px;padding:25px 23px;margin:12px 0 10px;color:#f5f5f5}.recommendation-tags{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:28px}.recommendation-tags span{background:#151515;color:#c5c5c5;border-radius:7px;padding:7px 9px;font-size:13px;font-weight:800}.recommendation-synopsis-card h3{font-size:19px;margin:0 0 20px}.recommendation-synopsis-card p,.recommendation-preview-card p{font-size:17px;line-height:1.65;margin:0 0 18px;color:#f0f0f0}.recommendation-synopsis-card small,.recommendation-preview-card small{color:#aaa;font-size:12px}.recommendation-preview-card{padding:28px 24px;min-height:250px}.recommendation-preview-card h2{font:28px 'DM Serif Display',serif;margin:0 0 22px}.recommendation-preview-card button,.recommendation-empty button{display:flex;align-items:center;gap:8px;border:0;border-radius:12px;padding:12px 16px;background:#eee;color:#171717;font-weight:800;margin-top:22px}.recommendation-empty{margin:35px 4px;padding:32px 24px;text-align:center;border-radius:24px;background:#202020}.recommendation-empty>svg{color:#c5b98c}.recommendation-empty h2{font:27px 'DM Serif Display',serif}.recommendation-empty p{color:#bbb;font-size:14px;line-height:1.7}.recommendation-empty button{margin:20px auto 0}
 @media(max-width:520px){.recommendation-main{padding:27px 15px 35px}.recommendation-topline{padding:0 2px;margin-bottom:18px}.recommendation-topline h1{font-size:29px}.recommendation-actions button{width:49px;height:49px}.recommendation-cover-rail{gap:13px;justify-content:flex-start;margin:0 -15px;padding:12px 35px 18px;min-height:292px}.recommendation-cover{flex-basis:124px;height:196px}.recommendation-cover.featured{flex-basis:174px;height:260px}.recommendation-featured-title h2{font-size:26px}.recommendation-synopsis-card,.recommendation-preview-card{border-radius:24px;padding:22px 19px}.recommendation-synopsis-card p,.recommendation-preview-card p{font-size:16px}}
 
+
+
+/* Sign-in method chooser */
+.signin-choice-modal {
+  max-height: min(90vh, 680px);
+  overflow-y: auto;
+}
+.signin-choice-modal > svg {
+  color: var(--gold);
+}
+.signin-choice-modal h2 {
+  margin: 12px 0 6px;
+}
+.signin-choice-modal p {
+  text-align: center;
+}
+.signin-choice-modal .gold-btn,
+.signin-choice-modal .outline-btn {
+  width: 100%;
+  margin-top: 12px;
+}
+.signin-choice-modal .auth-email-input {
+  width: 100%;
+  min-height: 46px;
+  margin-top: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--text);
+}
+.signin-choice-modal > small {
+  display: block;
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+.signin-choice-modal .signin-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0 8px;
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 1.4px;
+}
+.signin-choice-modal .signin-divider::before,
+.signin-choice-modal .signin-divider::after {
+  content: '';
+  height: 1px;
+  flex: 1;
+  background: var(--line);
+}
+.signin-choice-modal .modal-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 7px;
+}
