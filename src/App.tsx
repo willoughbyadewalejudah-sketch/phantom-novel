@@ -117,6 +117,9 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authEmail, setAuthEmail] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
   const [theme, setTheme] = useState<'dark' | 'light'>(() =>
     localStorage.getItem('pn-theme') === 'light' ? 'light' : 'dark'
   );
@@ -539,15 +542,33 @@ export default function App() {
     setPage(next);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
-  async function signIn() {
+  function signIn() {
+    setAuthModalOpen(true);
+  }
+  async function signInWithGoogle() {
+    setAuthBusy(true);
     try {
-      await auth.signInWithRedirect();
+      await auth.signInWithGoogle();
     } catch (error) {
-      notify(
-        error instanceof Error
-          ? error.message
-          : 'Sign-in could not start. Please try again.'
-      );
+      notify(error instanceof Error ? error.message : 'Google sign-in could not start.');
+      setAuthBusy(false);
+    }
+  }
+  async function signInWithEmail() {
+    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(authEmail.trim())) {
+      notify('Enter a valid email address.');
+      return;
+    }
+    setAuthBusy(true);
+    try {
+      await auth.signInWithEmail(authEmail);
+      setAuthModalOpen(false);
+      setAuthEmail('');
+      notify('Check your email for your secure sign-in link.');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Email sign-in could not be sent.');
+    } finally {
+      setAuthBusy(false);
     }
   }
   async function signOut() {
@@ -982,6 +1003,21 @@ export default function App() {
       {message && (
         <div className="toast" role="status">
           {message}
+        </div>
+      )}
+      {authModalOpen && !user && (
+        <div className="modal-backdrop" role="presentation" onClick={() => setAuthModalOpen(false)}>
+          <section className="modal-card signin-choice-modal" role="dialog" aria-modal="true" aria-labelledby="signin-choice-title" onClick={event => event.stopPropagation()}>
+            <button className="modal-close" aria-label="Close sign in" onClick={() => setAuthModalOpen(false)}><X size={20}/></button>
+            <LogIn size={28}/>
+            <h2 id="signin-choice-title">Welcome to Phantom Novels</h2>
+            <p>Choose how you want to sign in or create your reader account.</p>
+            <button className="gold-btn" disabled={authBusy} onClick={signInWithGoogle}>Continue with Google</button>
+            <div className="signin-divider"><span>OR USE EMAIL</span></div>
+            <input className="auth-email-input" type="email" autoComplete="email" value={authEmail} onChange={event=>setAuthEmail(event.target.value)} placeholder="Enter your email address"/>
+            <button className="outline-btn" disabled={authBusy || !authEmail.trim()} onClick={signInWithEmail}>{authBusy ? 'Please wait…' : 'Send me a sign-in link'}</button>
+            <small>We’ll email you a secure, one-time link. You can use either method.</small>
+          </section>
         </div>
       )}
 
