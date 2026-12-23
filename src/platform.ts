@@ -15,14 +15,19 @@ export const auth = {
     if (error && error.message !== 'Auth session missing!') throw error;
     return mapUser(data.user);
   },
-  async signInWithRedirect() {
-    const {error} = await supabase.auth.signInWithOAuth({provider:'google',options:{redirectTo:window.location.origin}});
-    if (error) {
-      const email = window.prompt('Google sign-in is not configured yet. Enter your email to receive a secure sign-in link.');
-      if (!email) throw error;
-      const otp = await supabase.auth.signInWithOtp({email,options:{emailRedirectTo:window.location.origin}});
-      if (otp.error) throw otp.error;
-    }
+  async signInWithGoogle() {
+    const {error} = await supabase.auth.signInWithOAuth({
+      provider:'google',
+      options:{redirectTo:window.location.origin}
+    });
+    if (error) throw error;
+  },
+  async signInWithEmail(email:string) {
+    const {error} = await supabase.auth.signInWithOtp({
+      email:email.trim(),
+      options:{emailRedirectTo:window.location.origin}
+    });
+    if (error) throw error;
   },
   async signOut() { const {error}=await supabase.auth.signOut(); if(error) throw error; }
 };
