@@ -15,6 +15,12 @@ export const auth = {
     if (error && error.message !== 'Auth session missing!') throw error;
     return mapUser(data.user);
   },
+  onAuthStateChange(callback:(user:any)=>void) {
+    const {data:{subscription}} = supabase.auth.onAuthStateChange((_event,session) => {
+      callback(mapUser(session?.user));
+    });
+    return () => subscription.unsubscribe();
+  },
   async signInWithGoogle() {
     const {error} = await supabase.auth.signInWithOAuth({
       provider:'google',
