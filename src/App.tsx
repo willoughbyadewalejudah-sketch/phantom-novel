@@ -346,6 +346,42 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const unsubscribe = auth.onAuthStateChange((nextUser) => {
+      setUser(nextUser as User | null);
+      if (!nextUser) {
+        setProfile(null);
+        setNameRequired(false);
+        setPage('home');
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setProfile(null);
+      return;
+    }
+    let active = true;
+    api.get('/api/me').then(me => {
+      if (!active) return;
+      setProfile(me.data.profile);
+      if (me.data.profile?.genrePreferences?.length) setPage('recommended');
+      setNameRequired(!me.data.profile);
+      if (!me.data.profile) setNameInput('');
+      setSaved(me.data.saved || []);
+      setRewards(me.data.rewards || {coins:5,votes:5,chapterVouchers:1,welcomeExpiresAt:''});
+      if (me.data.audioAccess?.requiresSubscription) {
+        setPage('privileges');
+        setVipOpen(true);
+      }
+    }).catch(error => {
+      if (active) setMessage(error instanceof Error ? error.message : 'Could not load your account.');
+    });
+    return () => { active = false; };
+  }, [user?.userId]);
+
+  useEffect(() => {
     let active = true;
     async function start() {
       try {
@@ -354,36 +390,14 @@ export default function App() {
         setUser(restored as User | null);
         const comicResponse = await api.get('/api/comics');
         if (active) setComics(comicResponse.data.items || []);
-        if (restored) {
-          const me = await api.get('/api/me');
-          if (active) {
-            setProfile(me.data.profile);
-            if (me.data.profile?.genrePreferences?.length) setPage('recommended');
-            setNameRequired(!me.data.profile);
-            if (!me.data.profile) setNameInput('');
-            setSaved(me.data.saved || []);
-            setRewards(me.data.rewards || {coins:5,votes:5,chapterVouchers:1,welcomeExpiresAt:''});
-            if (me.data.audioAccess?.requiresSubscription) {
-              setPage('privileges');
-              setVipOpen(true);
-            }
-          }
-        }
       } catch (error) {
-        if (active)
-          setMessage(
-            error instanceof Error
-              ? error.message
-              : 'Could not load your account.'
-          );
+        if (active) setMessage(error instanceof Error ? error.message : 'Could not load your account.');
       } finally {
         if (active) setLoading(false);
       }
     }
     start();
-    return () => {
-      active = false;
-    };
+    return () => { active = false; };
   }, []);
 
   function notify(text: string) {
