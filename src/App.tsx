@@ -697,8 +697,7 @@ export default function App() {
       setAdminAiStoryId(storyId);
       setAdminAiTitle(String(result.data.title || ''));
       setAdminAiOutline(outline);
-      setAdminAiCoverPrompt(String(result.data.coverPrompt || ''));      await runAdminAiChapters(storyId,outline,1);    } catch (error) {
-      setAdminAiProgress('Generation paused. Your saved progress can be continued below.');
+      setAdminAiCoverPrompt(String(result.data.coverPrompt || ''));      await runAdminAiChapters(storyId,outline,1);    } catch (error) {      setAdminAiProgress('Generation paused. Your saved progress can be continued below.');
       notify(error instanceof Error ? error.message : 'The story could not be generated.');
     } finally {
       setAdminAiBusy(false);
@@ -743,9 +742,36 @@ export default function App() {
   }
   async function createComic(event: React.FormEvent) {
     event.preventDefault();
-    if (!writerTitle.trim() || !writerSynopsis.trim()) {
+    const cleanTitle = writerTitle.trim();
+    const cleanSynopsis = writerSynopsis.trim();
+    const cleanTags = [...new Set(writerTags.split(',').map(tag => tag.trim().replace(/^#/,'').toLowerCase()).filter(Boolean))];
+    if (!cleanTitle || !cleanSynopsis) {
       notify('Add a title and synopsis first.');
       return;
+    }
+    if (cleanTitle.length > 120) {
+      notify('Story titles can be no longer than 120 characters.');
+      return;
+    }
+    if (writerGenre.length < 1 || writerGenre.length > 3) {
+      notify('Choose between 1 and 3 genres.');
+      return;
+    }
+    if (writerTags.length > 240 || cleanTags.length > 10) {
+      notify('Use no more than 10 tags within the 240-character limit.');
+      return;
+    }
+    if (writerStoryType === 'novel' && writerChapters.some(chapter => chapter.title.trim().length > 120 || chapter.content.length > 50000)) {
+      notify('Each chapter title must be 120 characters or less and chapter text must be 50,000 characters or less.');
+      return;
+    }
+    if (scheduleAt) {
+      const scheduledTime = new Date(scheduleAt).getTime();
+      const now = Date.now();
+      if (!Number.isFinite(scheduledTime) || scheduledTime < now + 5 * 60 * 1000 || scheduledTime > now + 365 * 24 * 60 * 60 * 1000) {
+        notify('Choose a publication time at least 5 minutes from now and within the next year.');
+        return;
+      }
     }
     if (writerStoryType === 'comic' && (writerPanels.length < 45 || writerPanels.length > 50)) {
       notify('A comic episode must contain at least 45 and no more than 50 panels.');
@@ -762,11 +788,11 @@ export default function App() {
     setBusy(true);
     try {
       const created = await api.post('/api/comics', {
-        title: writerTitle.trim(),
-        synopsis: writerSynopsis.trim(),
+        title: cleanTitle,
+        synopsis: cleanSynopsis,
         genre: writerGenre[0],
         genres: writerGenre,
-        tags: [...new Set(writerTags.split(',').map(tag => tag.trim().replace(/^#/,'').toLowerCase()).filter(Boolean))].slice(0,10),
+        tags: cleanTags,
         storyType: writerStoryType,
         coverData: writerCoverData || undefined,
         coverContentType: writerCoverType,
@@ -1397,8 +1423,7 @@ export default function App() {
                 placeholder="Search stories or creators…"
               />            </div>
             {visibleComics.length ? (              <div className="comic-grid">
-                {visibleComics.map(c => (
-                  <ComicCard
+                {visibleComics.map(c => (                  <ComicCard
                     key={c.id}
                     comic={c}
                     onOpen={() => openComic(c)}
@@ -1631,7 +1656,7 @@ export default function App() {
                       <div className="section-title"><h3>Novella chapters</h3><button type="button" className="outline-btn" onClick={()=>setWriterChapters(items=>[...items,{title:'Chapter '+(items.length+1),content:''}])}><Plus size={15}/> Add chapter</button></div>
                       {writerChapters.map((chapter,index)=><div className="chapter-editor" key={index}>
                         <label>Chapter {index+1} title<input value={chapter.title} onChange={e=>setWriterChapters(items=>items.map((item,i)=>i===index?{...item,title:e.target.value}:item))} required maxLength={120}/><small className="muted">{chapter.title.length}/120 characters</small></label>
-                        <label>Chapter text<textarea value={chapter.content} onChange={e=>setWriterChapters(items=>items.map((item,i)=>i===index?{...item,content:e.target.value}:item))} rows={7} required/><small className="muted">{chapter.content.length.toLocaleString()} characters</small></label>
+                        <label>Chapter text<textarea value={chapter.content} onChange={e=>setWriterChapters(items=>items.map((item,i)=>i===index?{...item,content:e.target.value}:item))} rows={7} maxLength={50000} required/><small className="muted">{chapter.content.length.toLocaleString()} characters</small></label>
                         {writerChapters.length>1&&<button type="button" className="outline-btn" onClick={()=>setWriterChapters(items=>items.filter((_item,i)=>i!==index))}>Remove chapter</button>}
                       </div>)}
                     </div>
@@ -2097,8 +2122,7 @@ export default function App() {
         {page === 'admin' && (
           <section>            <BackButton onClick={() => navigate('profile')} />
             <PageHeading
-              eyebrow="PRIVATE OWNER AREA"
-              title="Admin Dashboard"
+              eyebrow="PRIVATE OWNER AREA"              title="Admin Dashboard"
               subtitle="Owner-only moderation and platform controls."
             />
             {!isOwner ? (
