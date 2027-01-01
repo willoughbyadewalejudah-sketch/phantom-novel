@@ -1519,7 +1519,7 @@ export default function App() {
                     onClick={() => setAgreementKind('reader')}
                   />
                   <ProfileLink
-                    icon={<FileText />}
+                    icon={<BookOpen />}
                     title="Author Rights & Guidelines"
                     desc="Review the rules for publishing stories"
                     onClick={() => setAgreementKind('author')}
