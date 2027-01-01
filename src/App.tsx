@@ -958,7 +958,7 @@ export default function App() {
       notify('Push notifications are turned off on this device.');
     } catch (error) { notify(error instanceof Error ? error.message : 'Notification settings could not be changed.'); }
   }
-  function openChapter(chapter:StoryContent['chapters'][number]) { setSelectedChapter(chapter); setAutoScrollEnabled(false); navigate('reader'); }
+  function openChapter(chapter:StoryContent['chapters'][number]) { stopNarration(); setSelectedChapter(chapter); setAutoScrollEnabled(false); navigate('reader'); }
   function openEpisode(episodeNumber:number) { setSelectedEpisodeNumber(episodeNumber); setAutoScrollEnabled(false); navigate('reader'); }
 
   async function openComic(comic: Comic) {
@@ -967,6 +967,9 @@ export default function App() {
       if (cached) {
         if (selected?.id !== comic.id) stopNarration();
         setSelected(cached.comic);
+        setSelectedChapter(null);
+        setSelectedEpisodeNumber(1);
+        setAutoScrollEnabled(false);
         setStoryContent(cached.content);
         setDownloadedIds(ids => ids.includes(comic.id) ? ids : [...ids, comic.id]);
         navigate('comic');
