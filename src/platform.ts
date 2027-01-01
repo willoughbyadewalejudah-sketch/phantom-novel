@@ -2,7 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string;
 const publishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string;
-const apiBase = (import.meta.env.VITE_PHANTOM_API_URL as string) || (supabaseUrl + '/functions/v1/phantom-api');
+const apiBase = window.location.origin;
 export const supabase = createClient(supabaseUrl, publishableKey, { auth: { persistSession:true, autoRefreshToken:true, detectSessionInUrl:true } });
 
 function mapUser(user:any) {
