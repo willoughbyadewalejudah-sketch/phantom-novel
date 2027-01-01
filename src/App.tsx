@@ -852,7 +852,7 @@ export default function App() {
   }
 
   async function saveChapter(status:'draft'|'published'|'scheduled') {
-    if(!managedStory)return;
+    if(!managedStory || busy)return;
     const cleanTitle=chapterTitle.trim(), cleanContent=chapterText.trim(), cleanThoughts=chapterThoughts.trim();
     if(!cleanTitle||!cleanContent){notify('Add a chapter title and write your chapter first.');return;}
     if(cleanTitle.length>120){notify('Chapter titles must be 120 characters or fewer.');return;}
@@ -869,7 +869,7 @@ export default function App() {
     }
     setBusy(true);
     try {
-      await api.post('/api/comics/'+encodeURIComponent(managedStory.id)+'/chapters',{chapterId:chapterEditingId||undefined,title:cleanTitle,content:chapterText,authorThoughts:chapterThoughts,status,scheduleAt:scheduledAt});
+      await api.post('/api/comics/'+encodeURIComponent(managedStory.id)+'/chapters',{chapterId:chapterEditingId||undefined,title:cleanTitle,content:cleanContent,authorThoughts:cleanThoughts,status,scheduleAt:scheduledAt});
       const draftBase = 'pn-chapter-draft:' + (user?.userId||'guest') + ':' + managedStory.id + ':';
       localStorage.removeItem(draftBase + (chapterEditingId||'new'));
       localStorage.removeItem(draftBase + 'new');
@@ -877,6 +877,7 @@ export default function App() {
       lastCloudDraftSignature.current = '';
       setChapterDraftSavedAt(''); setChapterCloudStatus('');
       const refreshed=await api.get('/api/comics/'+encodeURIComponent(managedStory.id)+'/content');
+      if(refreshed.data.storyId!==managedStory.id)throw new Error('The refreshed chapters do not belong to this story.');
       setStoryContent(refreshed.data);setManageTab(status==='published'?'Published':status==='scheduled'?'Scheduled':'Drafts');setChapterPreview(false);
       notify(status==='published'?'Chapter published.':status==='scheduled'?'Chapter scheduled for publication.':'Chapter saved to Drafts.');navigate('writerManage');
     }catch(error){notify(error instanceof Error?error.message:'Chapter could not be saved.');}
