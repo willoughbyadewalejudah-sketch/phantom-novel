@@ -93,7 +93,15 @@ const genres = [
 ];
 const genderOptions = ['Male', 'Female', 'Non-Binary', 'Other'];
 const sample = [] as Comic[];
-type OfflineStory = { comic: Comic; content: StoryContent; savedAt: string };
+type OfflineStory = { comic: Comic; content: StoryContent; coverBlob?: Blob; savedAt: string };
+async function fetchOfflineImage(url:string):Promise<Blob>{
+  const response=await fetch(url,{mode:'cors',credentials:'omit'});
+  if(!response.ok)throw new Error('An image could not be downloaded. Check your connection and try again.');
+  const blob=await response.blob();
+  if(!blob.type.startsWith('image/'))throw new Error('A downloaded file was not a valid image.');
+  if(blob.size>20*1024*1024)throw new Error('An image is too large to save offline (maximum 20 MB per image).');
+  return blob;
+}
 const OFFLINE_DB = 'phantom-novels-offline';
 function openOfflineDb(): Promise<IDBDatabase> {
   return new Promise((resolve,reject)=>{ const request=indexedDB.open(OFFLINE_DB,1); request.onupgradeneeded=()=>{const db=request.result;if(!db.objectStoreNames.contains('stories'))db.createObjectStore('stories',{keyPath:'comic.id'});}; request.onsuccess=()=>resolve(request.result); request.onerror=()=>reject(request.error||new Error('Offline storage is unavailable.')); });
@@ -122,6 +130,7 @@ export default function App() {
   const [audioVoice, setAudioVoice] = useState(() => localStorage.getItem('pn-audio-voice') || 'en-US-AriaNeural');
   const narrationAudioRef = useRef<HTMLAudioElement | null>(null);
   const comicReaderRef = useRef<HTMLDivElement | null>(null);
+  const offlineObjectUrls = useRef<string[]>([]);
   const narrationCancelledRef = useRef(false);
   const lastAudioSaveRef = useRef<Record<string,number>>({});
   const currentAudioChapterRef = useRef(1);
@@ -332,9 +341,27 @@ export default function App() {
   useEffect(() => {
     if (!['comic','chapters','reader'].includes(page) || !selected) return;
     let active = true;
+    offlineObjectUrls.current.forEach(url=>URL.revokeObjectURL(url));
+    offlineObjectUrls.current=[];
     setStoryContent({panels:[],chapters:[]});
-    (async()=>{try{const cached=await getOfflineStory(selected.id);if(active&&cached){setStoryContent(cached.content);setSelected(cached.comic);setDownloadedIds(ids=>ids.includes(selected.id)?ids:[...ids,selected.id]);return;}const result=await api.get('/api/comics/'+encodeURIComponent(selected.id)+'/content');if(active){if(result.data.storyId!==selected.id)throw new Error('The loaded chapters do not belong to this story. Please reopen it.');setStoryContent(result.data);}}catch(error){if(active)notify(error instanceof Error?error.message:'Story content could not be loaded.');}})();
-    return () => { active = false; };
+    (async()=>{try{
+      const cached=await getOfflineStory(selected.id);
+      if(active&&cached){
+        const panels=cached.content.panels.map(panel=>{
+          if(!panel.blob)return panel;
+          const url=URL.createObjectURL(panel.blob);offlineObjectUrls.current.push(url);return {...panel,url};
+        });
+        const cover=cached.coverBlob?URL.createObjectURL(cached.coverBlob):cached.comic.cover;
+        if(cached.coverBlob&&cover)offlineObjectUrls.current.push(cover);
+        setStoryContent({...cached.content,panels});
+        setSelected({...cached.comic,cover});
+        setDownloadedIds(ids=>ids.includes(selected.id)?ids:[...ids,selected.id]);
+        return;
+      }
+      const result=await api.get('/api/comics/'+encodeURIComponent(selected.id)+'/content');
+      if(active){if(result.data.storyId!==selected.id)throw new Error('The loaded chapters do not belong to this story. Please reopen it.');setStoryContent(result.data);}
+    }catch(error){if(active)notify(error instanceof Error?error.message:'Story content could not be loaded.');}})();
+    return () => { active = false; offlineObjectUrls.current.forEach(url=>URL.revokeObjectURL(url));offlineObjectUrls.current=[]; };
   }, [page, selected?.id]);
 
   useEffect(() => {
@@ -397,10 +424,20 @@ export default function App() {
         setDownloadProgress({id:comic.id,done:panels.length,total:sourcePanels.length});
       }
       if(comic.storyType!=='novel'&&sourcePanels.length===0)throw new Error('No comic panels were returned for this download. Please refresh and try again.');
+      let coverBlob:Blob|undefined;
+      if(payload.cover){try{coverBlob=await fetchOfflineImage(payload.cover);}catch{throw new Error('The cover image could not be saved for offline use. No download was saved; please try again.');}}
+      let totalBytes=coverBlob?.size||0;
+      const cachedPanels:StoryContent['panels']=[];
+      for(const panel of panels){
+        const blob=await fetchOfflineImage(panel.url);
+        totalBytes+=blob.size;
+        if(totalBytes>200*1024*1024)throw new Error('This story is larger than the 200 MB offline limit. No incomplete download was saved.');
+        cachedPanels.push({...panel,blob});
+      }
       const offlineComic={...comic,cover:payload.cover||undefined};
-      const offlineContent:StoryContent={chapters:payload.chapters||[],panels};
+      const offlineContent:StoryContent={chapters:payload.chapters||[],panels:cachedPanels};
       const savedAt=new Date().toISOString();
-      await putOfflineStory({comic:offlineComic,content:offlineContent,savedAt});
+      await putOfflineStory({comic:offlineComic,content:offlineContent,coverBlob,savedAt});
       const nextSaved=saved.includes(comic.id)?saved:[...saved,comic.id];
       setSaved(nextSaved);
       localStorage.setItem('pn-saved-stories',JSON.stringify(nextSaved));
