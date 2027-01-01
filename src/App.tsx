@@ -188,6 +188,9 @@ export default function App() {
   const [paystackSecretKeyInput, setPaystackSecretKeyInput] = useState('');
   const [paystackTestConfigured, setPaystackTestConfigured] = useState(false);
   const [paystackTestSaving, setPaystackTestSaving] = useState(false);
+  const [paystackWebhookSecretInput, setPaystackWebhookSecretInput] = useState('');
+  const [paystackWebhookConfigured, setPaystackWebhookConfigured] = useState(false);
+  const [paystackWebhookSaving, setPaystackWebhookSaving] = useState(false);
   const [adminAiGenres, setAdminAiGenres] = useState<string[]>(['Fantasy']);
   const [adminAiPremise, setAdminAiPremise] = useState('');
   const [adminAiChapterCount, setAdminAiChapterCount] = useState(10);
@@ -1134,7 +1137,7 @@ export default function App() {
       setAdminPin(pinInput); setPinVerified(true); setPinGateOpen(false); setPage('admin');
       window.scrollTo({top:0,behavior:'smooth'}); await loadQueue(pinInput);
       try { const keyStatus=await api.get('/api/admin/groq-key-status'); setGroqKeyConfigured(Boolean(keyStatus.data.configured)); } catch { setGroqKeyConfigured(false); }
-      try { const paymentStatus=await api.get('/api/admin/paystack-test-status'); setPaystackTestConfigured(Boolean(paymentStatus.data.configured)); } catch { setPaystackTestConfigured(false); }
+      try { const paymentStatus=await api.get('/api/admin/paystack-test-status'); setPaystackTestConfigured(Boolean(paymentStatus.data.configured)); setPaystackWebhookConfigured(Boolean(paymentStatus.data.webhookConfigured)); } catch { setPaystackTestConfigured(false); setPaystackWebhookConfigured(false); }
     }
     catch(error){notify(error instanceof Error?error.message:'PIN check failed.');}
   }
@@ -1164,6 +1167,18 @@ export default function App() {
       notify('Paystack test keys saved securely. The secret key will not be shown again.');
     } catch(error) { notify(error instanceof Error?error.message:'Could not save Paystack test keys.'); }
     finally { setPaystackTestSaving(false); }
+  }
+  async function savePaystackWebhookSecret() {
+    const signingSecret=paystackWebhookSecretInput.trim();
+    if (!pinVerified) { notify('Verify your Admin PIN first.'); return; }
+    if (!/^whsec_[A-Za-z0-9_-]{16,}$/.test(signingSecret)) { notify('Enter a valid Paystack test webhook signing secret.'); return; }
+    setPaystackWebhookSaving(true);
+    try {
+      await api.post('/api/admin/paystack-test-webhook-secret',{pin:adminPin,signingSecret});
+      setPaystackWebhookSecretInput(''); setPaystackWebhookConfigured(true);
+      notify('Paystack test webhook signing secret saved securely.');
+    } catch(error) { notify(error instanceof Error?error.message:'Could not save webhook signing secret.'); }
+    finally { setPaystackWebhookSaving(false); }
   }
   async function changeAdminPin() {
     if (!/^\d{6,12}$/.test(newPin)) { notify('New PIN must contain 6 to 12 digits.'); return; }
@@ -2330,7 +2345,16 @@ export default function App() {
                     <div><b>{paystackTestConfigured ? 'Test credentials saved' : 'Test credentials not connected'}</b><span>{paystackTestConfigured ? 'Both test keys are stored securely. Live mode remains disabled.' : 'Both test keys are required. Do not enter live keys here.'}</span></div>
                   </div>
                   <button className="gold-btn" onClick={savePaystackTestCredentials} disabled={paystackTestSaving || !pinVerified || !paystackPublicKeyInput.trim() || !paystackSecretKeyInput.trim()}>{paystackTestSaving ? 'Saving securely…' : 'Save Paystack test keys'}</button>
-                  <p className="muted">This connects secure credential storage only. Checkout, payment verification, and webhook handling are separate steps and are not active yet.</p>
+                  <label>Paystack test webhook signing secret
+                    <input type="password" value={paystackWebhookSecretInput} onChange={event=>setPaystackWebhookSecretInput(event.target.value)} placeholder="whsec_…" autoComplete="new-password" spellCheck={false} autoCapitalize="none" />
+                  </label>
+                  <div className="owner-banner">
+                    <ShieldCheck />
+                    <div><b>{paystackWebhookConfigured ? 'Webhook signing secret saved' : 'Webhook signing secret not connected'}</b><span>Use the test-mode webhook signing secret, not a live-mode secret.</span></div>
+                  </div>
+                  <button className="gold-btn" onClick={savePaystackWebhookSecret} disabled={paystackWebhookSaving || !pinVerified || !paystackWebhookSecretInput.trim()}>{paystackWebhookSaving ? 'Saving securely…' : 'Save webhook signing secret'}</button>
+                  <p className="muted">Test webhook endpoint: https://frjyuajxxhxhpcgmuokd.supabase.co/functions/v1/phantom-api/api/paystack/webhook</p>
+                  <p className="muted">Credential storage and signed webhook receipt are being prepared. Checkout, payment verification, and purchase fulfilment are not active yet.</p>
                 </div>
                 <div className="pin-card admin-ai-card">
                   <h3><ShieldCheck size={18} /> Groq API key</h3>
