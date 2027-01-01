@@ -967,9 +967,11 @@ export const handler = router({
     return json({chapters:[],panels:panels.map(panel=>({id:panel.id,panelNumber:panel.panelNumber,episodeNumber:panel.episodeNumber||1,episodePanelNumber:panel.episodePanelNumber||panel.panelNumber,url:urls.get(panel.imagePath)||''}))});
   }],
   'GET /api/agreements': [requireAuth(), async ctx => {
-    const records = await db.list<{id:string;userId:string;agreementType:string;version:string;acceptedAt:string}>('agreement_acceptances',{limit:2000});
-    const mine = records.items.filter(item => item.userId === ctx.user!.userId);
-    return json({reader:mine.find(item => item.agreementType === 'reader') || null,author:mine.find(item => item.agreementType === 'author') || null});
+    const userId = ctx.user!.userId;
+    const [reader,author] = await db.get<{id:string;userId:string;agreementType:string;version:string;acceptedAt:string}>(
+      'agreement_acceptances',[userId+'_reader_1.0',userId+'_author_1.0'],{consistent:true}
+    );
+    return json({reader:reader || null,author:author || null});
   }],
   'POST /api/agreements/accept': [requireAuth(), async ctx => {
     const body = ctx.body as {agreementType?:string;version?:string};
@@ -986,7 +988,11 @@ export const handler = router({
     if (existing) return json({accepted:true,agreementType,version,acceptedAt:(existing as any).acceptedAt});
     const acceptedAt = new Date().toISOString();
     const [saved] = await db.tx.add('agreement_acceptances',[{id,userId:ctx.user!.userId,agreementType,version,acceptedAt}]);
-    if (!saved) return error('Your agreement could not be saved. Please try again.',500);
+    if (!saved) {
+      const [raced] = await db.get<{acceptedAt:string}>('agreement_acceptances',[id],{consistent:true});
+      if (raced) return json({accepted:true,agreementType,version,acceptedAt:raced.acceptedAt});
+      return error('Your agreement could not be saved. Please try again.',500);
+    }
     return json({accepted:true,agreementType,version,acceptedAt},201);
   }],
   'GET /api/profile/:userId': [async ctx => {
