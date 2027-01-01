@@ -231,6 +231,7 @@ export default function App() {
   const [chapterDraftSavedAt, setChapterDraftSavedAt] = useState('');
   const [chapterCloudStatus, setChapterCloudStatus] = useState('');
   const lastCloudDraftSignature = useRef('');
+  const activeChapterDraftKey = useRef('');
 
   const isOwner = user?.email?.toLowerCase() === OWNER_EMAIL;
   const isSignedIn = Boolean(user);
@@ -820,6 +821,9 @@ export default function App() {
   }
   function openChapterEditor(chapter?:StoryContent['chapters'][number]) {
     const draftKey = 'pn-chapter-draft:' + (user?.userId||'guest') + ':' + (managedStory?.id||'story') + ':' + (chapter?.id||'new');
+    activeChapterDraftKey.current = draftKey;
+    lastCloudDraftSignature.current = '';
+    setChapterCloudStatus('');
     let recovered = false;
     try { const saved = JSON.parse(localStorage.getItem(draftKey)||'null'); if(saved && typeof saved.title==='string' && typeof saved.content==='string' && saved.updatedAt) { setChapterTitle(saved.title); setChapterText(saved.content); setChapterThoughts(typeof saved.authorThoughts==='string'?saved.authorThoughts:''); setChapterDraftSavedAt(saved.updatedAt); recovered=true; } } catch { /* Ignore unreadable recovery copy. */ }
     setChapterEditingId(chapter?.id || '');
@@ -834,8 +838,12 @@ export default function App() {
     setBusy(true);
     try {
       await api.post('/api/comics/'+encodeURIComponent(managedStory.id)+'/chapters',{chapterId:chapterEditingId||undefined,title:chapterTitle.trim(),content:chapterText,authorThoughts:chapterThoughts,status,scheduleAt:status==='scheduled'&&chapterScheduleAt?new Date(chapterScheduleAt).toISOString():undefined});
-      const draftKey = 'pn-chapter-draft:' + (user?.userId||'guest') + ':' + managedStory.id + ':' + (chapterEditingId||'new');
-      localStorage.removeItem(draftKey); setChapterDraftSavedAt('');
+      const draftBase = 'pn-chapter-draft:' + (user?.userId||'guest') + ':' + managedStory.id + ':';
+      localStorage.removeItem(draftBase + (chapterEditingId||'new'));
+      localStorage.removeItem(draftBase + 'new');
+      activeChapterDraftKey.current = '';
+      lastCloudDraftSignature.current = '';
+      setChapterDraftSavedAt(''); setChapterCloudStatus('');
       const refreshed=await api.get('/api/comics/'+encodeURIComponent(managedStory.id)+'/content');
       setStoryContent(refreshed.data);setManageTab(status==='published'?'Published':status==='scheduled'?'Scheduled':'Drafts');setChapterPreview(false);
       notify(status==='published'?'Chapter published.':status==='scheduled'?'Chapter scheduled for publication.':'Chapter saved to Drafts.');navigate('writerManage');
@@ -1043,7 +1051,9 @@ export default function App() {
 
   useEffect(() => {
     if (page !== 'writerChapter' || !managedStory || !user || !chapterTitle.trim() || !chapterText.trim()) return;
-    const signature = JSON.stringify([managedStory.id, chapterEditingId, chapterTitle, chapterText, chapterThoughts]);
+    const draftKey = 'pn-chapter-draft:' + user.userId + ':' + managedStory.id + ':' + (chapterEditingId || 'new');
+    if (activeChapterDraftKey.current && activeChapterDraftKey.current !== draftKey) return;
+    const signature = JSON.stringify([user.userId, managedStory.id, chapterEditingId, chapterTitle, chapterText, chapterThoughts]);
     if (signature === lastCloudDraftSignature.current) return;
     const timer = window.setTimeout(async () => {
       setChapterCloudStatus('Saving to your account…');
@@ -1052,7 +1062,11 @@ export default function App() {
           chapterId: chapterEditingId || undefined,
           title: chapterTitle.trim(), content: chapterText, authorThoughts: chapterThoughts, status: 'draft'
         });
-        if (!chapterEditingId && result.data?.id) setChapterEditingId(result.data.id);
+        if (activeChapterDraftKey.current && activeChapterDraftKey.current !== draftKey) return;
+        if (!chapterEditingId && result.data?.id) {
+          setChapterEditingId(result.data.id);
+          activeChapterDraftKey.current = 'pn-chapter-draft:' + user.userId + ':' + managedStory.id + ':' + result.data.id;
+        }
         lastCloudDraftSignature.current = signature;
         setChapterCloudStatus('Saved to your account');
       } catch {
