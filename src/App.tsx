@@ -189,6 +189,11 @@ export default function App() {
   const [pinVerified, setPinVerified] = useState(false);
   const [dailyClaimBusy, setDailyClaimBusy] = useState(false);
   const [nameRequired, setNameRequired] = useState(false);
+  const [readerAgreementAccepted, setReaderAgreementAccepted] = useState(false);
+  const [authorAgreementAccepted, setAuthorAgreementAccepted] = useState(false);
+  const [agreementKind, setAgreementKind] = useState<'reader'|'author'|null>(null);
+  const [agreementBusy, setAgreementBusy] = useState(false);
+  const [agreementLoaded, setAgreementLoaded] = useState(false);
   const [nameInput, setNameInput] = useState('');
   const [preferenceStep, setPreferenceStep] = useState(true);
   const [genderPreference, setGenderPreference] = useState('');
@@ -395,10 +400,18 @@ export default function App() {
 
   useEffect(() => {
     if (!user) {
+      setReaderAgreementAccepted(false); setAuthorAgreementAccepted(false); setAgreementLoaded(false); setAgreementKind(null);
       setProfile(null);
       return;
     }
     let active = true;
+    api.get('/api/agreements').then(result => {
+      if (!active) return;
+      setReaderAgreementAccepted(Boolean(result.data.reader));
+      setAuthorAgreementAccepted(Boolean(result.data.author));
+      setAgreementLoaded(true);
+      if (!result.data.reader && localStorage.getItem('pn-reader-rights-deferred') !== user.userId) setAgreementKind('reader');
+    }).catch(() => { if (active) setAgreementLoaded(true); });
     api.get('/api/me').then(me => {
       if (!active) return;
       setProfile(me.data.profile);
@@ -585,6 +598,7 @@ export default function App() {
     await playChapterAudio(startIndex,chapters,selected);
   }
   function navigate(next: Page) {
+    if (next === 'writer' && user && !authorAgreementAccepted) { setAgreementKind('author'); return; }
     if (next === 'admin') {
       if (!isOwner) { notify('Owner access only.'); return; }
       if (!pinVerified) { void openAdminGate(); return; }
@@ -2125,6 +2139,15 @@ export default function App() {
         />
       </nav>}
 
+      {agreementKind && user && agreementLoaded && !nameRequired && (<div className="modal-backdrop rights-backdrop"><div className="modal-card rights-card" role="dialog" aria-modal="true" aria-labelledby="rights-heading">
+        <div className="vip-crown"><ShieldCheck/></div>
+        <span className="eyebrow">{agreementKind==='reader'?'READER GUIDELINES':'CREATOR GUIDELINES'}</span>
+        <h2 id="rights-heading">{agreementKind==='reader'?'Reader Rights & Responsibilities':'Author Rights & Responsibilities'}</h2>
+        {agreementKind==='reader' ? <><p>Before continuing, please review the basic rules for using Phantom Novels.</p><ul><li>Respect authors’ copyright and do not copy or redistribute stories without permission.</li><li>Follow community rules and treat other readers and creators respectfully.</li><li>Use reporting tools to flag content or behaviour that may break the rules.</li><li>Keep your account secure and review the privacy information when provided.</li><li>Access to paid or locked chapters follows the app’s displayed unlock rules.</li></ul></> : <><p>These guidelines apply when you create and submit stories on Phantom Novels.</p><ul><li>Submit work you own or have permission to publish; do not plagiarise or infringe copyright.</li><li>Keep story descriptions, tags and content warnings accurate.</li><li>Follow platform rules and audience-suitability requirements.</li><li>Contract, chapter-lock, payment and revenue terms must be shown and accepted separately before they apply.</li><li>You may report problems or appeal a publishing decision through the platform.</li></ul></>}
+        <small>Agreement version 1.0 · Acceptance is saved to your account with the date and time.</small>
+        <button className="gold-btn" disabled={agreementBusy} onClick={async()=>{setAgreementBusy(true);try{await api.post('/api/agreements/accept',{agreementType:agreementKind,version:'1.0'});if(agreementKind==='reader'){setReaderAgreementAccepted(true);localStorage.removeItem('pn-reader-rights-deferred');setAgreementKind(null);}else{setAuthorAgreementAccepted(true);setAgreementKind(null);navigate('writer');}}catch(error){notify(error instanceof Error?error.message:'Agreement could not be saved.');}finally{setAgreementBusy(false);}}}>{agreementBusy?'Saving…':'Agree and continue'}</button>
+        <button className="outline-btn" disabled={agreementBusy} onClick={()=>{if(agreementKind==='reader')localStorage.setItem('pn-reader-rights-deferred',user.userId);setAgreementKind(null);}}>{agreementKind==='reader'?'Read later':'Cancel'}</button>
+      </div></div>)}
       {nameRequired && user && (<div className="modal-backdrop name-gate"><div className="modal-card preference-gate">{preferenceStep ? <><div className="preference-brand"><div className="vip-crown"><Crown/></div><span>PHANTOM <b>NOVELS</b></span><small>Read · Write · Earn</small></div><h2>Choose Your Preferences</h2><p>Help us personalize your reading experience.</p><div className="preference-section"><h3>Gender Preference</h3><small>Select the gender you prefer in the stories you read.</small><div className="gender-options">{genderOptions.map(option=><button type="button" key={option} className={genderPreference===option?'selected':''} onClick={()=>setGenderPreference(option)} aria-pressed={genderPreference===option}>{option}</button>)}</div></div><div className="preference-section"><h3>Genre Preference</h3><small>Select the genres you enjoy · multiple choice</small><div className="genre-options">{genres.map(genre=><button type="button" key={genre} className={genrePreferences.includes(genre)?'selected':''} onClick={()=>setGenrePreferences(current=>current.includes(genre)?current.filter(item=>item!==genre):[...current,genre])} aria-pressed={genrePreferences.includes(genre)}>{genrePreferences.includes(genre)&&<Check size={14}/>} {genre}</button>)}</div></div><button className="gold-btn" onClick={()=>{if(!genderPreference||genrePreferences.length===0){notify('Choose a gender preference and at least one genre.');return;}setPreferenceStep(false);}}>Continue <ArrowLeft className="continue-arrow" size={17}/></button><small className="preference-footnote">You can change these later in your profile settings.</small></> : <><div className="vip-crown"><UserRound/></div><h2>Choose your Phantom name</h2><p>This name appears on your profile and stories. Each name can belong to only one account.</p><label>Display name<input value={nameInput} onChange={e=>setNameInput(e.target.value)} maxLength={24} placeholder="Choose a unique name" autoComplete="nickname"/></label><button className="gold-btn" onClick={claimDisplayName} disabled={busy}>{busy?'Saving…':'Reserve my name'}</button><button className="outline-btn" onClick={()=>setPreferenceStep(true)}>Back to preferences</button></>}</div></div>)}
       {editProfileOpen && (<div className="modal-backdrop" onClick={()=>setEditProfileOpen(false)}><div className="modal-card profile-edit-modal" onClick={e=>e.stopPropagation()}><button className="close-btn" onClick={()=>setEditProfileOpen(false)}><X/></button><h2>Edit profile</h2><div className={`profile-avatar edit-avatar frame-${avatarFrame}`}>{avatarPreview ? <img src={avatarPreview} alt="Profile preview"/> : (editName || 'P').slice(0,1).toUpperCase()}</div><label>Profile picture<input type="file" accept="image/*" onChange={e=>chooseAvatar(e.target.files?.[0])}/><small>JPG, PNG or WebP · up to 2 MB</small></label><label>Display name<input value={editName} onChange={e=>setEditName(e.target.value)} maxLength={24}/><small>Your name must be unique across Phantom Novels.</small></label><label>Avatar frame<select value={avatarFrame} onChange={e=>setAvatarFrame(e.target.value)}><option value="gold">Gold frame</option><option value="violet">Violet frame</option><option value="rose">Rose frame</option><option value="plain">No frame</option></select></label><button className="gold-btn" onClick={saveProfile} disabled={busy}>{busy?'Saving…':'Save profile'}</button></div></div>)}
       {pinGateOpen && (<div className="modal-backdrop" onClick={() => setPinGateOpen(false)}><div className="modal-card" onClick={e => e.stopPropagation()}><div className="vip-crown"><ShieldCheck/></div><h2>{pinSetupMode ? 'Create your Admin PIN' : 'Enter Admin PIN'}</h2><p>{pinSetupMode ? 'Set a private 6–12 digit PIN. This will be required each time you open the Admin Dashboard.' : 'Enter your private PIN to unlock the Admin Dashboard on this phone.'}</p><input className="pin-entry" type="password" inputMode="numeric" autoComplete="off" maxLength={12} value={pinInput} onChange={e => setPinInput(e.target.value.replace(/\D/g,'').slice(0,12))} placeholder="6–12 digit PIN"/><button className="gold-btn" onClick={submitAdminPin}>{pinSetupMode ? 'Set PIN and continue' : 'Unlock dashboard'}</button><button className="outline-btn" onClick={() => setPinGateOpen(false)}>Cancel</button></div></div>)}
