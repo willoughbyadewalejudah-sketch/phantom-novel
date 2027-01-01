@@ -2393,27 +2393,43 @@ function ChapterDiscussion({comicId,chapterNumber,content,user,onSignIn,onBookma
   const [replyingTo,setReplyingTo]=useState<Record<number,string>>({});
   const [open,setOpen]=useState<number[]>([]);
   const [busy,setBusy]=useState(false);
+  const [loading,setLoading]=useState(false);
+  const [discussionError,setDiscussionError]=useState('');
+  const refreshToken=useRef(0);
   const paragraphs=content.split(/\n\s*\n/).map(text=>text.trim()).filter(Boolean);
   async function refresh(){
-    try { const result=await api.get('/api/comics/'+encodeURIComponent(comicId)+'/comments'); setComments((result.data.items||[]).filter((item:any)=>item.chapterNumber===chapterNumber)); }
-    catch {}
+    const token=++refreshToken.current;
+    setLoading(true);
+    setDiscussionError('');
+    try {
+      const result=await api.get('/api/comics/'+encodeURIComponent(comicId)+'/comments');
+      if(token===refreshToken.current)setComments((result.data.items||[]).filter((item:any)=>item.chapterNumber===chapterNumber));
+    } catch(error) {
+      if(token===refreshToken.current)setDiscussionError(error instanceof Error?error.message:'Comments could not be loaded.');
+    } finally { if(token===refreshToken.current)setLoading(false); }
   }
-  useEffect(()=>{void refresh();},[comicId,chapterNumber]);
+  useEffect(()=>{void refresh();return()=>{refreshToken.current+=1;};},[comicId,chapterNumber]);
   async function post(index:number,parentId?:string){
     if(!user){onSignIn();return;}
     const draftKey = parentId || String(index);
     const body=(drafts[draftKey]||'').trim();
-    if(!body)return;
+    if(!body || busy)return;
     setBusy(true);
+    setDiscussionError('');
     try {
       await api.post('/api/comics/'+encodeURIComponent(comicId)+'/comments',{chapterNumber,paragraphIndex:index,anchorText:paragraphs[index],body,parentId});
       setDrafts(current=>({...current,[draftKey]:''}));
       setReplyingTo(current=>({...current,[index]:''}));
       await refresh();
-    } catch(error) { alert(error instanceof Error?error.message:'Comment could not be posted.'); }
+    } catch(error) { setDiscussionError(error instanceof Error?error.message:'Comment could not be posted.'); }
     finally { setBusy(false); }
   }
   return <div className="chapter-discussion">
+    <div className="discussion-status" aria-live="polite">
+      <span>{loading?'Loading comments…':comments.length+' comments in this chapter'}</span>
+      <button type="button" className="text-btn" onClick={()=>void refresh()} disabled={loading}>{loading?'Refreshing…':'Refresh comments'}</button>
+      {discussionError&&<p role="alert">{discussionError}</p>}
+    </div>
     {paragraphs.map((paragraph,index)=>{
       const thread=comments.filter(item=>item.paragraphIndex===index);
       const roots=thread.filter(item=>!item.parentId);
@@ -2427,7 +2443,7 @@ function ChapterDiscussion({comicId,chapterNumber,content,user,onSignIn,onBookma
         {isOpen&&<div className="paragraph-thread">
           <blockquote>{paragraph.length>180?paragraph.slice(0,180)+'…':paragraph}</blockquote>
           {roots.map(item=><div className="reader-comment" key={item.id}><b>{item.displayName}</b><p>{item.body}</p><small>{new Date(item.createdAt).toLocaleString()}</small>{thread.filter(reply=>reply.parentId===item.id).map(reply=><div className="reader-reply" key={reply.id}><b>{reply.displayName}</b><p>{reply.body}</p><small>{new Date(reply.createdAt).toLocaleString()}</small></div>)}{user&&<button className="reply-link" onClick={()=>setReplyingTo(current=>({...current,[index]:item.id}))}>Reply</button>}</div>)}
-          {user?<><textarea value={drafts[replyingTo[index]||String(index)]||''} onChange={event=>setDrafts(current=>({...current,[replyingTo[index]||String(index)]:event.target.value}))} maxLength={2000} placeholder={replyingTo[index]?'Write a reply…':'Add your comment…'}/><button className="gold-btn" disabled={busy||!(drafts[replyingTo[index]||String(index)]||'').trim()} onClick={()=>post(index,replyingTo[index]||undefined)}>{busy?'Posting…':replyingTo[index]?'Post reply':'Post comment'}</button>{replyingTo[index]&&<button className="text-btn" onClick={()=>setReplyingTo(current=>({...current,[index]:''}))}>Cancel reply</button>}</>:<button className="outline-btn" onClick={onSignIn}>Sign in to comment</button>}
+          {user?<><textarea value={drafts[replyingTo[index]||String(index)]||''} onChange={event=>setDrafts(current=>({...current,[replyingTo[index]||String(index)]:event.target.value}))} maxLength={2000} placeholder={replyingTo[index]?'Write a reply…':'Add your comment…'}/><small className="muted">{(drafts[replyingTo[index]||String(index)]||'').length}/2,000 characters</small><button className="gold-btn" disabled={busy||!(drafts[replyingTo[index]||String(index)]||'').trim()} onClick={()=>post(index,replyingTo[index]||undefined)}>{busy?'Posting…':replyingTo[index]?'Post reply':'Post comment'}</button>{replyingTo[index]&&<button className="text-btn" onClick={()=>setReplyingTo(current=>({...current,[index]:''}))}>Cancel reply</button>}</>:<button className="outline-btn" onClick={onSignIn}>Sign in to comment</button>}
         </div>}
       </div>;
     })}
