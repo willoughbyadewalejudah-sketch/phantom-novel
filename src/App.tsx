@@ -61,6 +61,8 @@ type Page =
   | 'achievements'
   | 'missions'
   | 'comic'
+  | 'chapters'
+  | 'reader'
   | 'bookmarks'
   | 'readingLists'
   | 'recommended'
@@ -104,6 +106,10 @@ export default function App() {
   const [comics, setComics] = useState<Comic[]>(sample);
   const [page, setPage] = useState<Page>('home');
   const [selected, setSelected] = useState<Comic | null>(null);
+  const [selectedChapter, setSelectedChapter] = useState<StoryContent['chapters'][number] | null>(null);
+  const [selectedEpisodeNumber, setSelectedEpisodeNumber] = useState(1);
+  const [autoScrollEnabled, setAutoScrollEnabled] = useState(false);
+  const [autoScrollSpeed, setAutoScrollSpeed] = useState(2);
   const [audioPlaying, setAudioPlaying] = useState(false);
   const [audioPaused, setAudioPaused] = useState(false);
   const [audioLoading, setAudioLoading] = useState(false);
@@ -289,12 +295,23 @@ export default function App() {
   },[page,managedStory]);
   useEffect(()=>{if(page!=='readingLists'||!user)return;let active=true;api.get('/api/reading-lists').then(result=>{if(active)setReadingLists(result.data.items||[]);}).catch(error=>{if(active)notify(error instanceof Error?error.message:'Reading lists could not be loaded.');});return()=>{active=false;};},[page,user]);
   useEffect(() => {
-    if (page !== 'comic' || !selected) return;
+    if (!['comic','chapters','reader'].includes(page) || !selected) return;
     let active = true;
     setStoryContent({panels:[],chapters:[]});
     (async()=>{try{const cached=await getOfflineStory(selected.id);if(active&&cached){setStoryContent(cached.content);setSelected(cached.comic);setDownloadedIds(ids=>ids.includes(selected.id)?ids:[...ids,selected.id]);return;}const result=await api.get('/api/comics/'+encodeURIComponent(selected.id)+'/content');if(active){if(result.data.storyId!==selected.id)throw new Error('The loaded chapters do not belong to this story. Please reopen it.');setStoryContent(result.data);}}catch(error){if(active)notify(error instanceof Error?error.message:'Story content could not be loaded.');}})();
     return () => { active = false; };
   }, [page, selected?.id]);
+
+  useEffect(() => {
+    if (page !== 'reader' || selected?.storyType !== 'comic' || !autoScrollEnabled) return;
+    const pixelsPerTick = [0.35, 0.65, 1, 1.5, 2.2][autoScrollSpeed - 1] || 0.65;
+    const timer = window.setInterval(() => {
+      const atBottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 6;
+      if (atBottom) { setAutoScrollEnabled(false); return; }
+      window.scrollBy({ top: pixelsPerTick * 8, left: 0, behavior: 'auto' });
+    }, 80);
+    return () => window.clearInterval(timer);
+  }, [page, selected?.id, selected?.storyType, autoScrollEnabled, autoScrollSpeed]);
 
   useEffect(()=>{listOfflineStoryIds().then(setDownloadedIds).catch(()=>{});},[]);
   function addToLibrary(comic:Comic){const next=saved.includes(comic.id)?saved:[...saved,comic.id];setSaved(next);localStorage.setItem('pn-saved-stories',JSON.stringify(next));notify('Added to your Library.');}
@@ -507,7 +524,7 @@ export default function App() {
       }
     }
   }
-  async function playNarration() {
+  async function playNarration(startChapterNumber?:number) {
     if (!selected) { notify('Open a published novella first.'); return; }
     const audio = narrationAudioRef.current;
     if (audioPaused && audio) {
@@ -535,8 +552,9 @@ export default function App() {
         session.playbackState = 'playing';
       }
     } catch {}
-    let startIndex = 0;
+    let startIndex = startChapterNumber ? Math.max(0, chapters.findIndex(chapter => (chapter.chapterNumber ?? 0) === startChapterNumber)) : 0;
     try {
+      if (startChapterNumber) { await playChapterAudio(startIndex,chapters,selected); return; }
       const saved = await api.get('/api/reading/progress/' + encodeURIComponent(selected.id));
       const progress = saved.data.progress;
       if (progress) {
@@ -940,6 +958,9 @@ export default function App() {
       notify('Push notifications are turned off on this device.');
     } catch (error) { notify(error instanceof Error ? error.message : 'Notification settings could not be changed.'); }
   }
+  function openChapter(chapter:StoryContent['chapters'][number]) { setSelectedChapter(chapter); setAutoScrollEnabled(false); navigate('reader'); }
+  function openEpisode(episodeNumber:number) { setSelectedEpisodeNumber(episodeNumber); setAutoScrollEnabled(false); navigate('reader'); }
+
   async function openComic(comic: Comic) {
     try {
       const cached = await getOfflineStory(comic.id);
@@ -960,6 +981,9 @@ export default function App() {
     }
     if (selected?.id !== comic.id) stopNarration();
     setSelected(comic);
+    setSelectedChapter(null);
+    setSelectedEpisodeNumber(1);
+    setAutoScrollEnabled(false);
     navigate('comic');
   }
 
@@ -1823,52 +1847,21 @@ export default function App() {
                 <span className="status-pill">Available to read</span>
               </div>
             </div>
-            <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,flexWrap:'wrap',padding:16,margin:'18px 0',background:'var(--card-bg, #202020)',border:'1px solid var(--border, #343434)',borderRadius:18}}>
-              <div style={{minWidth:190,flex:1}}><b>Listen from Chapter 1</b><p style={{fontSize:12,color:'var(--muted, #999)',margin:'5px 0 8px'}}>Choose a reader before playback. Your choice is remembered on this device.</p><label style={{display:'block',fontSize:12,fontWeight:600,marginBottom:5}}>Narrator voice</label><select value={audioVoice} disabled={audioPlaying || audioLoading} onChange={event => {setAudioVoice(event.target.value);localStorage.setItem('pn-audio-voice',event.target.value);}} style={{width:'100%',maxWidth:300,padding:'10px 12px',borderRadius:10,border:'1px solid var(--border, #555)',background:'var(--card-bg, #202020)',color:'inherit'}}><option value="en-US-ChristopherNeural">Strong &amp; Bold Male</option><option value="en-US-GuyNeural">Calm Male</option><option value="en-US-AriaNeural">Warm &amp; Expressive Female</option><option value="en-US-JennyNeural">Soft Female</option></select></div>
-              <div style={{display:'flex',gap:8}}>
-                {audioLoading && <button className="gold-btn" disabled>Preparing audio…</button>}
-                {!audioPlaying && !audioPaused && !audioLoading && <button className="gold-btn" onClick={playNarration}><Volume2 size={17}/> Listen</button>}
-                {audioPlaying && <button className="outline-btn" onClick={pauseNarration}><Pause size={17}/> Pause</button>}
-                {audioPaused && <button className="gold-btn" onClick={playNarration}><Volume2 size={17}/> Resume</button>}
-                {(audioPlaying || audioPaused) && <button className="outline-btn" onClick={stopNarration}><Square size={15}/> Stop</button>}
-              </div>
-            </div>
             <div className="detail-actions">
               <button className="outline-btn" onClick={completeReadingChallenge} disabled={challengeBusy}>{challengeBusy ? 'Saving…' : 'Mark as read ✓'}</button>
-              <button
-                className="gold-btn"
-                onClick={() =>
-                  notify(
-                    'Chapter reader will open when the creator adds chapters.'
-                  )
-                }
-              >
-                Read comic <BookOpen size={16} />
+              <button className="gold-btn" onClick={() => navigate('chapters')}>
+                {selected.storyType === 'novel' ? 'View chapters' : 'Read comic'} <BookOpen size={16} />
               </button>
               <button className="outline-btn" disabled={saved.includes(selected.id)} onClick={()=>addToLibrary(selected)}>{saved.includes(selected.id)?'In Library':<>Add to Library <Heart size={16}/></>}</button>
               <button className="outline-btn" onClick={async()=>{if(!user){signIn();return;}try{const result=await api.get('/api/reading-lists');setReadingLists(result.data.items||[]);setAddingToList('choose');}catch(error){notify(error instanceof Error?error.message:'Could not load your lists.');}}}>Add to reading list</button>
               <button className={downloadedIds.includes(selected.id)?'downloaded-btn':'gold-btn'} disabled={downloadingId===selected.id||downloadedIds.includes(selected.id)} onClick={()=>downloadStory(selected)}>{downloadingId===selected.id?'Downloading…':downloadedIds.includes(selected.id)?<><Check size={16}/> Downloaded</>:<><Download size={16}/> Download</>}</button>
             </div>
             {addingToList==='choose'&&<div className="form-card"><h3>Add this story to a list</h3>{readingLists.map(list=><button className="outline-btn" key={list.id} onClick={async()=>{try{await api.post('/api/reading-lists/'+encodeURIComponent(list.id)+'/items',{comicId:selected.id});setAddingToList('');notify('Story added to '+list.title+'.');}catch(error){notify(error instanceof Error?error.message:'Could not add story to that list.');}}}>{list.title}</button>)}{!readingLists.length&&<p className="muted">Create your first reading list in Profile.</p>}<button className="outline-btn" onClick={()=>setAddingToList('')}>Close</button></div>}
-            <div className="section-title">
-              <h2>{(selected.storyType || 'comic') === 'novel' ? 'Chapters' : 'Comic panels'}</h2>
+            <div className="story-content-summary">
+              <b>{selected.storyType === 'novel' ? storyContent.chapters.filter(ch => !ch.status || ch.status === 'published').length + ' chapters available' : episodeGroups.length + ' episodes available'}</b>
+              <span>Choose a chapter or episode to open the dedicated reading screen.</span>
+              <button className="gold-btn" onClick={() => navigate('chapters')}>Open chapter list <BookOpen size={16}/></button>
             </div>
-            {(selected.storyType || 'comic') === 'novel' ? (
-              storyContent.chapters.length ? storyContent.chapters.map(chapter => (
-                <article className="chapter-reader" key={chapter.id}>
-                  <h3>{chapter.chapterNumber}. {chapter.title}</h3>
-                  <ChapterDiscussion comicId={selected.id} chapterNumber={chapter.chapterNumber || 1} content={chapter.content} user={user} onSignIn={signIn} onBookmark={async (paragraphIndex,anchorText) => {
-                    if (!user) { notify('Sign in to bookmark a paragraph.'); return; }
-                    try { await api.post('/api/bookmarks',{comicId:selected.id,chapterNumber:chapter.chapterNumber || 1,paragraphIndex,anchorText}); notify('Paragraph bookmarked.'); }
-                    catch(error) { notify(error instanceof Error ? error.message : 'Could not save bookmark.'); }
-                  }} onProgress={paragraphIndex => {
-                    if (user) api.post('/api/reading/progress',{comicId:selected.id,chapterNumber:chapter.chapterNumber || 1,paragraphIndex}).catch(()=>{});
-                  }} />
-                </article>
-              )) : <Empty title="Chapters are being prepared" text="The creator's approved novella chapters will appear here." />
-            ) : (
-              episodeGroups.length ? <div className="comic-episodes">{episodeGroups.map((episode,index) => <section className="comic-episode" id={`comic-episode-${episode.episodeNumber}`} key={episode.episodeNumber}><div className="episode-heading"><span className="eyebrow">EPISODE {episode.episodeNumber}</span><b>{episode.panels.length} panels</b></div><div className="comic-panel-reader">{episode.panels.map(panel => <img key={panel.id} src={panel.url} alt={`Episode ${episode.episodeNumber}, panel ${panel.episodePanelNumber || panel.panelNumber}`} loading="lazy" onClick={() => { if (user) api.post('/api/reading/progress',{comicId:selected.id,panelNumber:panel.panelNumber}).catch(()=>{}); }} />)}</div>{index < episodeGroups.length - 1 && <button className="gold-btn next-episode-btn" onClick={() => document.getElementById(`comic-episode-${episodeGroups[index+1].episodeNumber}`)?.scrollIntoView({behavior:'smooth',block:'start'})}>Next episode <ArrowLeft className="flip" size={16}/></button>}</section>)}</div> : <Empty title="Comic panels are being prepared" text="The creator's approved comic panels will appear here." />
-            )}
             <StoryReviews comicId={selected.id} user={user} onSignIn={signIn} />
             <div className="creator-box">
               <Users />
@@ -1883,6 +1876,63 @@ export default function App() {
                 View profile
               </button>
             </div>
+          </section>
+        )}
+
+        {page === 'chapters' && selected && (
+          <section className="chapter-list-page">
+            <BackButton onClick={() => navigate('comic')} />
+            <div className="chapter-list-story">
+              {selected.cover ? <img src={selected.cover} alt={selected.title}/> : <div className="chapter-list-cover"><BookOpen/></div>}
+              <div><span className="eyebrow">{selected.storyType === 'novel' ? 'NOVEL' : 'COMIC'}</span><h1>{selected.title}</h1><p>By {selected.authorName}</p><small>{selected.storyType === 'novel' ? storyContent.chapters.filter(ch => !ch.status || ch.status === 'published').length + ' chapters' : episodeGroups.length + ' episodes'}</small></div>
+            </div>
+            <div className="section-title"><h2>{selected.storyType === 'novel' ? 'Choose a chapter' : 'Choose an episode'}</h2></div>
+            {selected.storyType === 'novel' ? (
+              storyContent.chapters.filter(ch => !ch.status || ch.status === 'published').sort((x,y)=>(x.chapterNumber||0)-(y.chapterNumber||0)).map((chapter,index) => (
+                <button className="chapter-list-row" key={chapter.id} onClick={() => openChapter(chapter)}>
+                  <span><b>Chapter {chapter.chapterNumber || index+1}</b><strong>{chapter.title}</strong></span><span className="chapter-access">Read <span>›</span></span>
+                </button>
+              ))
+            ) : (
+              episodeGroups.map((episode,index) => (
+                <button className="chapter-list-row" key={episode.episodeNumber} onClick={() => openEpisode(episode.episodeNumber)}>
+                  <span><b>Episode {episode.episodeNumber}</b><strong>{episode.panels.length} panels</strong></span><span className="chapter-access">Read <span>›</span></span>
+                </button>
+              ))
+            )}
+            {selected.storyType === 'novel' && !storyContent.chapters.length && <Empty title="Chapters are being prepared" text="Published chapters will appear here."/>}
+            {selected.storyType !== 'novel' && !episodeGroups.length && <Empty title="Episodes are being prepared" text="Published comic panels will appear here."/>}
+          </section>
+        )}
+
+        {page === 'reader' && selected && (
+          <section className={selected.storyType === 'novel' ? 'novel-reader-page' : 'comic-reader-page'}>
+            <BackButton onClick={() => navigate('chapters')} />
+            {selected.storyType === 'novel' ? (
+              selectedChapter ? <>
+                <div className="reader-chapter-heading"><span className="eyebrow">{selected.title}</span><h1>Chapter {selectedChapter.chapterNumber || 1}</h1><h2>{selectedChapter.title}</h2></div>
+                <div className="reader-audio-toolbar">
+                  <div><b>Audio reading</b><small>Listen to this chapter while you read or with your screen off.</small>
+                    <select value={audioVoice} disabled={audioPlaying || audioLoading} onChange={event => {setAudioVoice(event.target.value);localStorage.setItem('pn-audio-voice',event.target.value);}}>
+                      <option value="en-US-ChristopherNeural">Strong &amp; Bold Male</option><option value="en-US-GuyNeural">Calm Male</option><option value="en-US-AriaNeural">Warm &amp; Expressive Female</option><option value="en-US-JennyNeural">Soft Female</option>
+                    </select>
+                  </div>
+                  {audioLoading ? <button className="gold-btn" disabled>Preparing audio…</button> : audioPlaying ? <button className="outline-btn" onClick={pauseNarration}><Pause size={16}/> Pause</button> : audioPaused ? <button className="gold-btn" onClick={() => void playNarration(selectedChapter.chapterNumber)}><Volume2 size={16}/> Resume</button> : <button className="gold-btn" onClick={() => void playNarration(selectedChapter.chapterNumber)}><Volume2 size={16}/> Listen</button>}
+                  {(audioPlaying || audioPaused) && <button className="outline-btn" onClick={stopNarration}><Square size={15}/> Stop</button>}
+                </div>
+                <article className="chapter-reader"><ChapterDiscussion comicId={selected.id} chapterNumber={selectedChapter.chapterNumber || 1} content={selectedChapter.content} user={user} onSignIn={signIn} onBookmark={async (paragraphIndex,anchorText) => { if (!user) { notify('Sign in to bookmark a paragraph.'); return; } try { await api.post('/api/bookmarks',{comicId:selected.id,chapterNumber:selectedChapter.chapterNumber || 1,paragraphIndex,anchorText}); notify('Paragraph bookmarked.'); } catch(error) { notify(error instanceof Error ? error.message : 'Could not save bookmark.'); } }} onProgress={paragraphIndex => { if (user) api.post('/api/reading/progress',{comicId:selected.id,chapterNumber:selectedChapter.chapterNumber || 1,paragraphIndex}).catch(()=>{}); }} /></article>
+              </> : <Empty title="Choose a chapter" text="Return to the chapter list and select a chapter to begin reading."/>
+            ) : (
+              <>
+                <div className="comic-auto-toolbar">
+                  <div><b>Comic auto-scroll</b><small>Scroll down automatically through the vertical panels.</small></div>
+                  <button className="gold-btn" onClick={() => setAutoScrollEnabled(value => !value)}>{autoScrollEnabled ? 'Pause scrolling' : 'Start auto-scroll'}</button>
+                  <label>Speed <select value={autoScrollSpeed} onChange={event => setAutoScrollSpeed(Number(event.target.value))}><option value={1}>Very slow</option><option value={2}>Slow</option><option value={3}>Normal</option><option value={4}>Fast</option><option value={5}>Very fast</option></select></label>
+                </div>
+                <div className="comic-reader-episode"><span className="eyebrow">EPISODE {selectedEpisodeNumber}</span>{(episodeGroups.find(item=>item.episodeNumber===selectedEpisodeNumber)?.panels || []).map(panel=><img key={panel.id} src={panel.url} alt={'Episode '+selectedEpisodeNumber+', panel '+(panel.episodePanelNumber||panel.panelNumber)} loading="lazy" onClick={() => { if (user) api.post('/api/reading/progress',{comicId:selected.id,panelNumber:panel.panelNumber}).catch(()=>{}); }}/>)}</div>
+                <div className="reader-episode-actions">{episodeGroups.filter(item=>item.episodeNumber>selectedEpisodeNumber).slice(0,1).map(item=><button className="gold-btn" key={item.episodeNumber} onClick={()=>{setSelectedEpisodeNumber(item.episodeNumber);setAutoScrollEnabled(false);window.scrollTo({top:0,behavior:'smooth'});}}>Next episode <ArrowLeft className="flip" size={16}/></button>)}</div>
+              </>
+            )}
           </section>
         )}
 
