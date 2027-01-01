@@ -1149,6 +1149,26 @@ export const handler = router({
     try { await secrets.saveGroqKey(apiKey); return json({ok:true,configured:true}); }
     catch { return error('The key could not be saved securely. No key value was returned.',500); }
   }],
+  'GET /api/public/payment-setup/status': [async () => {
+    return json({configured:await secrets.hasPaystackTestCredentials(),webhookConfigured:await secrets.hasPaystackWebhookSecret(),mode:'test',liveEnabled:false});
+  }],
+  'POST /api/public/payment-setup/credentials': [async ctx => {
+    const body=ctx.body as {pin?:string;publicKey?:string;secretKey?:string};
+    if (!await checkPin(String(body.pin||''))) return error('Admin PIN is incorrect or temporarily locked. Try again later.',401);
+    const publicKey=String(body.publicKey||'').trim(), secretKey=String(body.secretKey||'').trim();
+    if (!/^pk_test_[A-Za-z0-9_-]{10,}$/.test(publicKey) || publicKey.length>300) return error('Enter a valid Paystack test public key.',400);
+    if (!/^sk_test_[A-Za-z0-9_-]{10,}$/.test(secretKey) || secretKey.length>500) return error('Enter a valid Paystack test secret key. Live keys are not accepted here.',400);
+    try { await secrets.savePaystackTestCredentials(publicKey,secretKey); return json({ok:true,configured:true,mode:'test',liveEnabled:false}); }
+    catch { return error('The Paystack test keys could not be saved securely. No key value was returned.',500); }
+  }],
+  'POST /api/public/payment-setup/webhook-secret': [async ctx => {
+    const body=ctx.body as {pin?:string;signingSecret?:string};
+    if (!await checkPin(String(body.pin||''))) return error('Admin PIN is incorrect or temporarily locked. Try again later.',401);
+    const signingSecret=String(body.signingSecret||'').trim();
+    if (!/^whsec_[A-Za-z0-9_-]{16,}$/.test(signingSecret) || signingSecret.length>500) return error('Enter a valid Paystack test webhook signing secret.',400);
+    try { await secrets.savePaystackWebhookSecret(signingSecret); return json({ok:true,webhookConfigured:true,mode:'test'}); }
+    catch { return error('The webhook signing secret could not be saved securely.',500); }
+  }],
   'GET /api/admin/paystack-test-status': [requireAuth(),ownerOnly(),async () => {
     return json({configured:await secrets.hasPaystackTestCredentials(),webhookConfigured:await secrets.hasPaystackWebhookSecret(),mode:'test',liveEnabled:false});
   }],
