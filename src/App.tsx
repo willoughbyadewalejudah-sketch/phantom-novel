@@ -1129,8 +1129,20 @@ export default function App() {
   async function submitAdminPin() {
     if (!/^\d{6,12}$/.test(pinInput)) { notify('Use a PIN with 6 to 12 digits.'); return; }
     try {
-      if(pinSetupMode) await api.post('/api/admin/pin-setup',{pin:pinInput});
-      else await api.post('/api/admin/pin-verify',{pin:pinInput});
+      if(pinSetupMode) {
+        try {
+          await api.post('/api/admin/pin-setup',{pin:pinInput});
+        } catch(setupError) {
+          const message=setupError instanceof Error?setupError.message:'';
+          if(message.includes('PIN is already set')) {
+            // A PIN already exists: treat this as verification rather than
+            // trapping the owner in the first-time setup path.
+            await api.post('/api/admin/pin-verify',{pin:pinInput});
+          } else throw setupError;
+        }
+      } else {
+        await api.post('/api/admin/pin-verify',{pin:pinInput});
+      }
       setAdminPin(pinInput); setPinVerified(true); setPinGateOpen(false); setPage('admin');
       window.scrollTo({top:0,behavior:'smooth'}); await loadQueue(pinInput);
       try { const keyStatus=await api.get('/api/admin/groq-key-status'); setGroqKeyConfigured(Boolean(keyStatus.data.configured)); } catch { setGroqKeyConfigured(false); }
