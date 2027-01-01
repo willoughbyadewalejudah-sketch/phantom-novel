@@ -697,8 +697,7 @@ export default function App() {
       setAdminAiStoryId(storyId);
       setAdminAiTitle(String(result.data.title || ''));
       setAdminAiOutline(outline);
-      setAdminAiCoverPrompt(String(result.data.coverPrompt || ''));      await runAdminAiChapters(storyId,outline,1);    } catch (error) {      setAdminAiProgress('Generation paused. Your saved progress can be continued below.');
-      notify(error instanceof Error ? error.message : 'The story could not be generated.');
+      setAdminAiCoverPrompt(String(result.data.coverPrompt || ''));      await runAdminAiChapters(storyId,outline,1);    } catch (error) {      setAdminAiProgress('Generation paused. Your saved progress can be continued below.');      notify(error instanceof Error ? error.message : 'The story could not be generated.');
     } finally {
       setAdminAiBusy(false);
     }
@@ -1397,8 +1396,7 @@ export default function App() {
                 <p>
                   Submit a novel or comic for review and manage it in Writer Studio.
                 </p>
-              </div>
-              <button
+              </div>              <button
                 className="gold-btn"
                 onClick={() => (user ? navigate('writer') : signIn())}
               >
@@ -1665,7 +1663,7 @@ export default function App() {
                   <label>Story tags (optional)<input value={writerTags} onChange={e=>setWriterTags(e.target.value)} placeholder="magic, adventure, school life" maxLength={240}/><small className="muted">Separate tags with commas. Add up to 10 tags. {writerTags.length}/240 characters.</small></label>
                   <div className="writer-genre-field"><strong>Content warnings (optional)</strong><small>Help readers know about potentially sensitive themes.</small><div className="writer-genre-options">{['Violence','Strong language','Mature themes','Scary scenes'].map(item=><button type="button" key={item} className={contentWarnings.includes(item)?'selected':''} onClick={()=>setContentWarnings(current=>current.includes(item)?current.filter(value=>value!==item):[...current,item])}>{contentWarnings.includes(item)&&<Check size={13}/>} {item}</button>)}</div></div>
                   <label>Synopsis<textarea value={writerSynopsis} onChange={e=>setWriterSynopsis(e.target.value)} rows={4} placeholder="Introduce the story…" required/><small className="muted">{writerSynopsis.length.toLocaleString()} characters</small></label>
-                  <label>Optional scheduled publication time<input type="datetime-local" value={scheduleAt} min={new Date(Date.now()+5*60*1000).toISOString().slice(0,16)} onChange={e=>setScheduleAt(e.target.value)}/><small className="muted">Your story still needs owner approval.</small></label>
+                  <label>Optional scheduled publication time<input type="datetime-local" value={scheduleAt} min={new Date(Date.now()+5*60*1000).toISOString().slice(0,16)} max={new Date(Date.now()+365*24*60*60*1000).toISOString().slice(0,16)} onChange={e=>setScheduleAt(e.target.value)}/><small className="muted">Your story still needs owner approval.</small></label>
                   <button className="gold-btn" disabled={busy || writerGenre.length===0}>{busy?'Submitting…':'Submit for review'} <Upload size={16}/></button>
                 </form>
                 <div className="notice-card"><ShieldCheck size={18}/><span>Submission status is visible to you. Your existing books remain on your bookshelf.</span></div>
@@ -2097,8 +2095,7 @@ export default function App() {
             <button className="gold-btn" onClick={() => follow(creator.userId)}>
               {user?.userId === creator.userId
                 ? 'Your profile'
-                : 'Follow producer'}{' '}
-              <Users size={16} />
+                : 'Follow producer'}{' '}              <Users size={16} />
             </button>
             <div className="section-title">
               <h2>Published comics</h2>
