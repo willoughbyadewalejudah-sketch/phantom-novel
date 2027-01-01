@@ -697,8 +697,7 @@ export default function App() {
       const outline = result.data.outline as {title:string;summary:string}[];
       setAdminAiStoryId(storyId);
       setAdminAiTitle(String(result.data.title || ''));
-      setAdminAiOutline(outline);      setAdminAiCoverPrompt(String(result.data.coverPrompt || ''));      await runAdminAiChapters(storyId,outline,1);    } catch (error) {      setAdminAiProgress('Generation paused. Your saved progress can be continued below.');      notify(error instanceof Error ? error.message : 'The story could not be generated.');    } finally {
-      setAdminAiBusy(false);
+      setAdminAiOutline(outline);      setAdminAiCoverPrompt(String(result.data.coverPrompt || ''));      await runAdminAiChapters(storyId,outline,1);    } catch (error) {      setAdminAiProgress('Generation paused. Your saved progress can be continued below.');      notify(error instanceof Error ? error.message : 'The story could not be generated.');    } finally {      setAdminAiBusy(false);
     }
   }
   async function continueAdminStory() {
@@ -1397,8 +1396,7 @@ export default function App() {
               <div className="comic-grid">
                 {visibleComics.map(c => (
                   <ComicCard
-                    key={c.id}
-                    comic={c}
+                    key={c.id}                    comic={c}
                     onOpen={() => openComic(c)}
                     onCreator={() => openCreator(c.authorId)}
                   />
@@ -2064,7 +2062,7 @@ export default function App() {
                 </button>
               ))
             )}
-            {selected.storyType === 'novel' && !storyContent.chapters.length && <Empty title="Chapters are being prepared" text="Published chapters will appear here."/>}
+            {selected.storyType === 'novel' && !storyContent.chapters.some(ch => !ch.status || ch.status === 'published') && <Empty title="Chapters are being prepared" text="Published chapters will appear here."/>}
             {selected.storyType !== 'novel' && !episodeGroups.length && <Empty title="Episodes are being prepared" text="Published comic panels will appear here."/>}
           </section>
         )}
@@ -2085,6 +2083,13 @@ export default function App() {
                   {(audioPlaying || audioPaused) && <button className="outline-btn" onClick={stopNarration}><Square size={15}/> Stop</button>}
                 </div>
                 <article className="chapter-reader"><ChapterDiscussion comicId={selected.id} chapterNumber={selectedChapter.chapterNumber || 1} content={selectedChapter.content} user={user} onSignIn={signIn} onBookmark={async (paragraphIndex,anchorText) => { if (!user) { notify('Sign in to bookmark a paragraph.'); return; } try { await api.post('/api/bookmarks',{comicId:selected.id,chapterNumber:selectedChapter.chapterNumber || 1,paragraphIndex,anchorText}); notify('Paragraph bookmarked.'); } catch(error) { notify(error instanceof Error ? error.message : 'Could not save bookmark.'); } }} onProgress={paragraphIndex => { if (user) api.post('/api/reading/progress',{comicId:selected.id,chapterNumber:selectedChapter.chapterNumber || 1,paragraphIndex}).catch(()=>{}); }} /></article>
+                <div className="reader-chapter-navigation">
+                  <span className="muted">Chapter {Math.max(1,storyContent.chapters.filter(ch=>!ch.status||ch.status==='published').sort((a,b)=>(a.chapterNumber||0)-(b.chapterNumber||0)).findIndex(ch=>ch.id===selectedChapter.id)+1)} of {storyContent.chapters.filter(ch=>!ch.status||ch.status==='published').length}</span>
+                  <div className="reader-episode-actions">
+                    {storyContent.chapters.filter(ch=>!ch.status||ch.status==='published').sort((a,b)=>(a.chapterNumber||0)-(b.chapterNumber||0)).filter(ch=>(ch.chapterNumber||0)<(selectedChapter.chapterNumber||0)).slice(-1).map(ch=><button key={ch.id} className="outline-btn" onClick={()=>{stopNarration();setSelectedChapter(ch);window.scrollTo({top:0,behavior:'smooth'});}}>Previous chapter</button>)}
+                    {storyContent.chapters.filter(ch=>!ch.status||ch.status==='published').sort((a,b)=>(a.chapterNumber||0)-(b.chapterNumber||0)).filter(ch=>(ch.chapterNumber||0)>(selectedChapter.chapterNumber||0)).slice(0,1).map(ch=><button key={ch.id} className="gold-btn" onClick={()=>{stopNarration();setSelectedChapter(ch);window.scrollTo({top:0,behavior:'smooth'});}}>Next chapter <ArrowLeft className="flip" size={16}/></button>)}
+                  </div>
+                </div>
               </> : <Empty title="Choose a chapter" text="Return to the chapter list and select a chapter to begin reading."/>
             ) : (
               <>
@@ -2094,11 +2099,14 @@ export default function App() {
                   <label>Speed <select value={autoScrollSpeed} onChange={event => setAutoScrollSpeed(Number(event.target.value))}><option value={1}>Very slow</option><option value={2}>Slow</option><option value={3}>Normal</option><option value={4}>Fast</option><option value={5}>Very fast</option></select></label>
                 </div>
                 <div className="comic-reader-episode" ref={comicReaderRef}><span className="eyebrow">EPISODE {selectedEpisodeNumber}</span>{(episodeGroups.find(item=>item.episodeNumber===selectedEpisodeNumber)?.panels || []).map(panel=><img key={panel.id} src={panel.url} alt={'Episode '+selectedEpisodeNumber+', panel '+(panel.episodePanelNumber||panel.panelNumber)} loading="lazy" onClick={() => { if (user) api.post('/api/reading/progress',{comicId:selected.id,panelNumber:panel.panelNumber}).catch(()=>{}); }}/>)}</div>
-                <div className="reader-episode-actions">{episodeGroups.filter(item=>item.episodeNumber>selectedEpisodeNumber).slice(0,1).map(item=><button className="gold-btn" key={item.episodeNumber} onClick={()=>{setSelectedEpisodeNumber(item.episodeNumber);setAutoScrollEnabled(false);window.scrollTo({top:0,behavior:'smooth'});}}>Next episode <ArrowLeft className="flip" size={16}/></button>)}</div>
+                <div className="reader-episode-actions">
+                  {episodeGroups.filter(item=>item.episodeNumber<selectedEpisodeNumber).slice(-1).map(item=><button className="outline-btn" key={item.episodeNumber} onClick={()=>{setSelectedEpisodeNumber(item.episodeNumber);setAutoScrollEnabled(false);window.scrollTo({top:0,behavior:'smooth'});}}>Previous episode</button>)}
+                  <span className="muted">Episode {Math.max(1,episodeGroups.findIndex(item=>item.episodeNumber===selectedEpisodeNumber)+1)} of {episodeGroups.length}</span>
+                  {episodeGroups.filter(item=>item.episodeNumber>selectedEpisodeNumber).slice(0,1).map(item=><button className="gold-btn" key={item.episodeNumber} onClick={()=>{setSelectedEpisodeNumber(item.episodeNumber);setAutoScrollEnabled(false);window.scrollTo({top:0,behavior:'smooth'});}}>Next episode <ArrowLeft className="flip" size={16}/></button>)}
+                </div>
               </>
             )}
-          </section>
-        )}
+          </section>        )}
 
         {page === 'creator' && creator && (
           <section>
