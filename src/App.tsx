@@ -228,6 +228,7 @@ export default function App() {
   const [chapterText, setChapterText] = useState('');
   const [chapterThoughts, setChapterThoughts] = useState('');
   const [chapterPreview, setChapterPreview] = useState(false);
+  const [chapterDraftSavedAt, setChapterDraftSavedAt] = useState('');
 
   const isOwner = user?.email?.toLowerCase() === OWNER_EMAIL;
   const isSignedIn = Boolean(user);
@@ -1023,6 +1024,17 @@ export default function App() {
     setAutoScrollEnabled(false);
     navigate('comic');
   }
+
+  useEffect(() => {
+    if (page !== 'writerChapter' || !managedStory || !user) return;
+    const draftKey = 'pn-chapter-draft:' + user.userId + ':' + managedStory.id + ':' + (chapterEditingId || 'new');
+    const timer = window.setTimeout(() => {
+      const updatedAt = new Date().toISOString();
+      try { localStorage.setItem(draftKey, JSON.stringify({title:chapterTitle,content:chapterText,authorThoughts:chapterThoughts,updatedAt})); setChapterDraftSavedAt(updatedAt); }
+      catch { notify('Local draft storage is full. Save your chapter to your account.'); }
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [page,managedStory?.id,user?.userId,chapterEditingId,chapterTitle,chapterText,chapterThoughts]);
 
   if (loading)
     return (
