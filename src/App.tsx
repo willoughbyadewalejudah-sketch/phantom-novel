@@ -25,6 +25,8 @@ import {
   Volume2,
   Pause,
   Square,
+  Clock3,
+  RefreshCw,
 } from 'lucide-react';
 
 type User = { userId: string; email?: string; name?: string; picture?: string; role?: string };
@@ -45,7 +47,7 @@ type Profile = {
 type Rewards = { coins:number; votes:number; chapterVouchers:number; welcomeExpiresAt:string; dailyClaimAt?:string|null };
 type Comic = { id: string; title: string; synopsis: string; authorId: string; authorName: string; status: string; createdAt: string; cover?: string; genre?: string; genres?: string[]; tags?: string[]; contentWarnings?: string[]; storyType?: 'comic' | 'novel'; panelCount?: number; chapterCount?: number; };
 type WriterChapter = { title: string; content: string; authorThoughts?: string };
-type StoryContent = { cover?: string; panels: { id: string; panelNumber: number; episodeNumber?: number; episodePanelNumber?: number; url: string }[]; chapters: { id: string; chapterNumber?: number; title: string; content: string; authorThoughts?: string; status?: string; scheduleAt?: string }[] };
+type StoryContent = { cover?: string; panels: { id: string; panelNumber: number; episodeNumber?: number; episodePanelNumber?: number; url: string; blob?: Blob }[]; chapters: { id: string; chapterNumber?: number; title: string; content: string; authorThoughts?: string; status?: string; scheduleAt?: string }[] };
 type Page =
   | 'home'
   | 'explore'
@@ -61,6 +63,8 @@ type Page =
   | 'achievements'
   | 'missions'
   | 'comic'
+  | 'chapters'
+  | 'reader'
   | 'bookmarks'
   | 'readingLists'
   | 'recommended'
@@ -89,7 +93,15 @@ const genres = [
 ];
 const genderOptions = ['Male', 'Female', 'Non-Binary', 'Other'];
 const sample = [] as Comic[];
-type OfflineStory = { comic: Comic; content: StoryContent; savedAt: string };
+type OfflineStory = { comic: Comic; content: StoryContent; coverBlob?: Blob; savedAt: string };
+async function fetchOfflineImage(url:string):Promise<Blob>{
+  const response=await fetch(url,{mode:'cors',credentials:'omit'});
+  if(!response.ok)throw new Error('An image could not be downloaded. Check your connection and try again.');
+  const blob=await response.blob();
+  if(!blob.type.startsWith('image/'))throw new Error('A downloaded file was not a valid image.');
+  if(blob.size>20*1024*1024)throw new Error('An image is too large to save offline (maximum 20 MB per image).');
+  return blob;
+}
 const OFFLINE_DB = 'phantom-novels-offline';
 function openOfflineDb(): Promise<IDBDatabase> {
   return new Promise((resolve,reject)=>{ const request=indexedDB.open(OFFLINE_DB,1); request.onupgradeneeded=()=>{const db=request.result;if(!db.objectStoreNames.contains('stories'))db.createObjectStore('stories',{keyPath:'comic.id'});}; request.onsuccess=()=>resolve(request.result); request.onerror=()=>reject(request.error||new Error('Offline storage is unavailable.')); });
@@ -97,6 +109,8 @@ function openOfflineDb(): Promise<IDBDatabase> {
 async function putOfflineStory(story:OfflineStory):Promise<void>{const db=await openOfflineDb();await new Promise<void>((resolve,reject)=>{const tx=db.transaction('stories','readwrite');tx.objectStore('stories').put(story);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error||new Error('Could not save this download.'));tx.onabort=()=>reject(tx.error||new Error('Download was interrupted.'));});db.close();}
 async function getOfflineStory(id:string):Promise<OfflineStory|null>{const db=await openOfflineDb();const result=await new Promise<OfflineStory|null>((resolve,reject)=>{const request=db.transaction('stories','readonly').objectStore('stories').get(id);request.onsuccess=()=>resolve((request.result as OfflineStory)||null);request.onerror=()=>reject(request.error);});db.close();return result;}
 async function listOfflineStoryIds():Promise<string[]>{const db=await openOfflineDb();const ids=await new Promise<string[]>((resolve,reject)=>{const request=db.transaction('stories','readonly').objectStore('stories').getAllKeys();request.onsuccess=()=>resolve((request.result as IDBValidKey[]).map(String));request.onerror=()=>reject(request.error);});db.close();return ids;}
+async function listOfflineStories():Promise<OfflineStory[]>{const db=await openOfflineDb();const stories=await new Promise<OfflineStory[]>((resolve,reject)=>{const request=db.transaction('stories','readonly').objectStore('stories').getAll();request.onsuccess=()=>resolve((request.result as OfflineStory[])||[]);request.onerror=()=>reject(request.error);});db.close();return stories;}
+async function deleteOfflineStory(id:string):Promise<void>{const db=await openOfflineDb();await new Promise<void>((resolve,reject)=>{const tx=db.transaction('stories','readwrite');tx.objectStore('stories').delete(id);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error||new Error('Could not remove the offline copy.'));tx.onabort=()=>reject(tx.error||new Error('Removing the offline copy was interrupted.'));});db.close();}
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -104,11 +118,19 @@ export default function App() {
   const [comics, setComics] = useState<Comic[]>(sample);
   const [page, setPage] = useState<Page>('home');
   const [selected, setSelected] = useState<Comic | null>(null);
+  const [selectedChapter, setSelectedChapter] = useState<StoryContent['chapters'][number] | null>(null);
+  const [selectedEpisodeNumber, setSelectedEpisodeNumber] = useState(1);
+  const [autoScrollEnabled, setAutoScrollEnabled] = useState(false);
+  const [autoScrollSpeed, setAutoScrollSpeed] = useState(2);
   const [audioPlaying, setAudioPlaying] = useState(false);
   const [audioPaused, setAudioPaused] = useState(false);
   const [audioLoading, setAudioLoading] = useState(false);
+  const [breakReminderOpen, setBreakReminderOpen] = useState(false);
+  const activeUseSecondsRef = useRef(0);
   const [audioVoice, setAudioVoice] = useState(() => localStorage.getItem('pn-audio-voice') || 'en-US-AriaNeural');
   const narrationAudioRef = useRef<HTMLAudioElement | null>(null);
+  const comicReaderRef = useRef<HTMLDivElement | null>(null);
+  const offlineObjectUrls = useRef<string[]>([]);
   const narrationCancelledRef = useRef(false);
   const lastAudioSaveRef = useRef<Record<string,number>>({});
   const currentAudioChapterRef = useRef(1);
@@ -116,6 +138,7 @@ export default function App() {
   const [creator, setCreator] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [submissionProgress, setSubmissionProgress] = useState('');
   const [message, setMessage] = useState('');
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authEmail, setAuthEmail] = useState('');
@@ -124,10 +147,16 @@ export default function App() {
     localStorage.getItem('pn-theme') === 'light' ? 'light' : 'dark'
   );
   const [query, setQuery] = useState('');
-  const [libraryTab, setLibraryTab] = useState<'Saved' | 'Reading'>('Saved');
+  const [homeStoryTab, setHomeStoryTab] = useState<'Novel'|'Comic'>('Novel');
+  const [homeGenre, setHomeGenre] = useState('All');
+  const [libraryTab, setLibraryTab] = useState<'Saved' | 'Reading' | 'Downloads' | 'Collections'>('Saved');
+  const [libraryRefreshing, setLibraryRefreshing] = useState(false);
   const [saved, setSaved] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('pn-saved-stories')||'[]'); } catch { return []; } });
   const [downloadedIds, setDownloadedIds] = useState<string[]>([]);
+  const [offlineStories, setOfflineStories] = useState<OfflineStory[]>([]);
+  const [offlineCoverUrls, setOfflineCoverUrls] = useState<Record<string,string>>({});
   const [downloadingId, setDownloadingId] = useState('');
+  const [downloadProgress, setDownloadProgress] = useState<{id:string;done:number;total:number}|null>(null);
   const [installPrompt, setInstallPrompt] = useState<any>(null);
   const [isInstalled, setIsInstalled] = useState(() =>
     window.matchMedia('(display-mode: standalone)').matches || Boolean((navigator as any).standalone)
@@ -177,6 +206,11 @@ export default function App() {
   const [pinVerified, setPinVerified] = useState(false);
   const [dailyClaimBusy, setDailyClaimBusy] = useState(false);
   const [nameRequired, setNameRequired] = useState(false);
+  const [readerAgreementAccepted, setReaderAgreementAccepted] = useState(false);
+  const [authorAgreementAccepted, setAuthorAgreementAccepted] = useState(false);
+  const [agreementKind, setAgreementKind] = useState<'reader'|'author'|null>(null);
+  const [agreementBusy, setAgreementBusy] = useState(false);
+  const [agreementLoaded, setAgreementLoaded] = useState(false);
   const [nameInput, setNameInput] = useState('');
   const [preferenceStep, setPreferenceStep] = useState(true);
   const [genderPreference, setGenderPreference] = useState('');
@@ -206,11 +240,18 @@ export default function App() {
   const [manageChapters, setManageChapters] = useState<WriterChapter[]>([{title:'',content:''}]);
   const [managePanels, setManagePanels] = useState<File[]>([]);
   const [manageTab, setManageTab] = useState<'Drafts'|'Published'|'Scheduled'|'Trash Bin'|'Info Settings'>('Drafts');
+  const [chapterListSearch, setChapterListSearch] = useState('');
+  const [chapterListSort, setChapterListSort] = useState<'newest'|'oldest'|'title'>('newest');
   const [chapterEditingId, setChapterEditingId] = useState('');
+  const [chapterOriginalStatus, setChapterOriginalStatus] = useState('draft');
   const [chapterTitle, setChapterTitle] = useState('');
   const [chapterText, setChapterText] = useState('');
   const [chapterThoughts, setChapterThoughts] = useState('');
   const [chapterPreview, setChapterPreview] = useState(false);
+  const [chapterDraftSavedAt, setChapterDraftSavedAt] = useState('');
+  const [chapterCloudStatus, setChapterCloudStatus] = useState('');
+  const lastCloudDraftSignature = useRef('');
+  const activeChapterDraftKey = useRef('');
 
   const isOwner = user?.email?.toLowerCase() === OWNER_EMAIL;
   const isSignedIn = Boolean(user);
@@ -225,6 +266,7 @@ export default function App() {
       ),
     [comics, query]
   );
+  const homeStories = useMemo(() => visibleComics.filter(story => (story.storyType === 'novel' ? 'Novel' : 'Comic') === homeStoryTab && (homeGenre === 'All' || (story.genres?.length ? story.genres : [story.genre || '']).some(item => item.toLowerCase() === homeGenre.toLowerCase()))), [visibleComics, homeStoryTab, homeGenre]);
   const recommendedComics = useMemo(() => {
     const preferences = profile?.genrePreferences || [];
     return comics.filter(comic =>
@@ -243,18 +285,36 @@ export default function App() {
   }, [storyContent.panels]);
 
   useEffect(() => {
+    const urls:Record<string,string> = {};
+    for (const item of offlineStories) {
+      if (item.coverBlob) urls[item.comic.id] = URL.createObjectURL(item.coverBlob);
+    }
+    setOfflineCoverUrls(urls);
+    return () => Object.values(urls).forEach(url => URL.revokeObjectURL(url));
+  }, [offlineStories]);
+
+  useEffect(() => {
     const off = notifications.onMessage(payload => notify(payload.notification?.title || 'You have a new Phantom Novels update.'));
     return () => off();
   }, []);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      activeUseSecondsRef.current += 1;
+      if (activeUseSecondsRef.current >= 90 * 60 && !audioPlaying && !breakReminderOpen) setBreakReminderOpen(true);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [audioPlaying, breakReminderOpen]);
 
   useEffect(() => {
     if (!user || isOwner || nameRequired) {
       setSubscriptionPromptOpen(false);
       return;
     }
-    const promptTimer = window.setInterval(() => setSubscriptionPromptOpen(true), 5 * 60 * 1000);
+    const promptTimer = window.setInterval(() => { if (document.visibilityState === 'visible' && !audioPlaying && page !== 'reader') setSubscriptionPromptOpen(true); }, 3 * 60 * 1000);
     return () => window.clearInterval(promptTimer);
-  }, [user, isOwner, nameRequired]);
+  }, [user, isOwner, nameRequired, audioPlaying, page]);
 
   useEffect(() => {
     if (!user) { setContinueReading(null); return; }
@@ -287,18 +347,120 @@ export default function App() {
     api.get('/api/my-stories/'+encodeURIComponent(managedStory.id)+'/analytics').then(result=>{if(active)setWriterAnalytics(result.data);}).catch(()=>{});
     return ()=>{active=false;};
   },[page,managedStory]);
-  useEffect(()=>{if(page!=='readingLists'||!user)return;let active=true;api.get('/api/reading-lists').then(result=>{if(active)setReadingLists(result.data.items||[]);}).catch(error=>{if(active)notify(error instanceof Error?error.message:'Reading lists could not be loaded.');});return()=>{active=false;};},[page,user]);
+  useEffect(()=>{if(!['readingLists','library'].includes(page)||!user)return;let active=true;api.get('/api/reading-lists').then(result=>{if(active)setReadingLists(result.data.items||[]);}).catch(error=>{if(active)notify(error instanceof Error?error.message:'Reading lists could not be loaded.');});return()=>{active=false;};},[page,user]);
   useEffect(() => {
-    if (page !== 'comic' || !selected) return;
+    if (!['comic','chapters','reader'].includes(page) || !selected) return;
     let active = true;
+    offlineObjectUrls.current.forEach(url=>URL.revokeObjectURL(url));
+    offlineObjectUrls.current=[];
     setStoryContent({panels:[],chapters:[]});
-    (async()=>{try{const cached=await getOfflineStory(selected.id);if(active&&cached){setStoryContent(cached.content);setSelected(cached.comic);setDownloadedIds(ids=>ids.includes(selected.id)?ids:[...ids,selected.id]);return;}const result=await api.get('/api/comics/'+encodeURIComponent(selected.id)+'/content');if(active){if(result.data.storyId!==selected.id)throw new Error('The loaded chapters do not belong to this story. Please reopen it.');setStoryContent(result.data);}}catch(error){if(active)notify(error instanceof Error?error.message:'Story content could not be loaded.');}})();
-    return () => { active = false; };
+    (async()=>{try{
+      const cached=await getOfflineStory(selected.id);
+      if(active&&cached){
+        const panels=cached.content.panels.map(panel=>{
+          if(!panel.blob)return panel;
+          const url=URL.createObjectURL(panel.blob);offlineObjectUrls.current.push(url);return {...panel,url};
+        });
+        const cover=cached.coverBlob?URL.createObjectURL(cached.coverBlob):cached.comic.cover;
+        if(cached.coverBlob&&cover)offlineObjectUrls.current.push(cover);
+        setStoryContent({...cached.content,panels});
+        setSelected({...cached.comic,cover});
+        setDownloadedIds(ids=>ids.includes(selected.id)?ids:[...ids,selected.id]);
+        return;
+      }
+      const result=await api.get('/api/comics/'+encodeURIComponent(selected.id)+'/content');
+      if(active){if(result.data.storyId!==selected.id)throw new Error('The loaded chapters do not belong to this story. Please reopen it.');setStoryContent(result.data);}
+    }catch(error){if(active)notify(error instanceof Error?error.message:'Story content could not be loaded.');}})();
+    return () => { active = false; offlineObjectUrls.current.forEach(url=>URL.revokeObjectURL(url));offlineObjectUrls.current=[]; };
   }, [page, selected?.id]);
 
-  useEffect(()=>{listOfflineStoryIds().then(setDownloadedIds).catch(()=>{});},[]);
+  useEffect(() => {
+    if (page !== 'reader' || selected?.storyType !== 'comic' || !autoScrollEnabled) return;
+    const pixelsPerTick = [0.35, 0.65, 1, 1.5, 2.2][autoScrollSpeed - 1] || 0.65;
+    const timer = window.setInterval(() => {
+      const reader = comicReaderRef.current;
+      if (!reader) { setAutoScrollEnabled(false); return; }
+      const readerBottom = reader.getBoundingClientRect().bottom + window.scrollY;
+      const viewportBottom = window.scrollY + window.innerHeight;
+      if (viewportBottom >= readerBottom - 6) { setAutoScrollEnabled(false); return; }
+      window.scrollBy({ top: pixelsPerTick * 8, left: 0, behavior: 'auto' });
+    }, 80);
+    return () => window.clearInterval(timer);
+  }, [page, selected?.id, selected?.storyType, autoScrollEnabled, autoScrollSpeed]);
+
+  async function refreshLibraryData() {
+    if (libraryRefreshing) return;
+    setLibraryRefreshing(true);
+    try {
+      const [storyResult, offlineItems] = await Promise.all([api.get('/api/comics'), listOfflineStories()]);
+      setComics(storyResult.data.items || []);
+      setOfflineStories(offlineItems);
+      setDownloadedIds(offlineItems.map(item=>item.comic.id));
+      if (user) {
+        const [progressResult, listsResult] = await Promise.all([api.get('/api/reading/continue'), api.get('/api/reading-lists')]);
+        setContinueReading(progressResult.data.comic ? progressResult.data : null);
+        setReadingLists(listsResult.data.items || []);
+      } else {
+        setContinueReading(null);
+        setReadingLists([]);
+      }
+      notify('Your Library is up to date.');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Library could not be refreshed. Please try again.');
+    } finally {
+      setLibraryRefreshing(false);
+    }
+  }
+
+  useEffect(()=>{listOfflineStories().then(items=>{setOfflineStories(items);setDownloadedIds(items.map(item=>item.comic.id));}).catch(()=>{});},[]);
   function addToLibrary(comic:Comic){const next=saved.includes(comic.id)?saved:[...saved,comic.id];setSaved(next);localStorage.setItem('pn-saved-stories',JSON.stringify(next));notify('Added to your Library.');}
-  async function downloadStory(comic:Comic){if(downloadingId)return;setDownloadingId(comic.id);try{const result=await api.get('/api/comics/'+encodeURIComponent(comic.id)+'/offline');const payload=result.data as {cover?:string;chapters?:StoryContent['chapters'];panels?:{id:string;panelNumber:number}[]};const panels=[] as StoryContent['panels'];for(const panel of payload.panels||[]){const asset=await api.get('/api/comics/'+encodeURIComponent(comic.id)+'/offline-panel/'+panel.panelNumber);panels.push({id:panel.id,panelNumber:panel.panelNumber,url:String(asset.data.url||'')});}const offlineComic={...comic,cover:payload.cover||undefined};const offlineContent:StoryContent={chapters:payload.chapters||[],panels};await putOfflineStory({comic:offlineComic,content:offlineContent,savedAt:new Date().toISOString()});const nextSaved=saved.includes(comic.id)?saved:[...saved,comic.id];setSaved(nextSaved);localStorage.setItem('pn-saved-stories',JSON.stringify(nextSaved));setDownloadedIds(ids=>ids.includes(comic.id)?ids:[...ids,comic.id]);notify('Downloaded. This story is now available offline in your Library.');}catch(error){notify(error instanceof Error?error.message:'Download failed. Please try again with a stable connection.');}finally{setDownloadingId('');}}
+  function removeSavedStory(id:string){const next=saved.filter(item=>item!==id);setSaved(next);localStorage.setItem('pn-saved-stories',JSON.stringify(next));notify('Story removed from your saved shelf. Any offline download is kept.');}
+  async function removeOfflineDownload(id:string){if(!window.confirm('Remove this downloaded copy from this device? Your saved story will remain.'))return;try{await deleteOfflineStory(id);setOfflineStories(items=>items.filter(item=>item.comic.id!==id));setDownloadedIds(ids=>ids.filter(item=>item!==id));notify('Offline copy removed. Your saved story is unchanged.');}catch(error){notify(error instanceof Error?error.message:'Could not remove this offline copy.');}}
+  async function downloadStory(comic:Comic){
+    if(downloadingId)return;
+    setDownloadingId(comic.id);
+    setDownloadProgress({id:comic.id,done:0,total:0});
+    try{
+      const result=await api.get('/api/comics/'+encodeURIComponent(comic.id)+'/offline');
+      const payload=result.data as {cover?:string;chapters?:StoryContent['chapters'];panels?:{id:string;panelNumber:number}[]};
+      const sourcePanels=payload.panels||[];
+      setDownloadProgress({id:comic.id,done:0,total:sourcePanels.length});
+      const panels=[] as StoryContent['panels'];
+      for(const panel of sourcePanels){
+        const asset=await api.get('/api/comics/'+encodeURIComponent(comic.id)+'/offline-panel/'+panel.panelNumber);
+        const url=String(asset.data?.url||'');
+        if(!url)throw new Error('A comic panel could not be prepared. No incomplete offline copy was saved; please try again.');
+        panels.push({id:panel.id,panelNumber:panel.panelNumber,url});
+      }
+      if(comic.storyType!=='novel'&&sourcePanels.length===0)throw new Error('No comic panels were returned for this download. Please refresh and try again.');
+      let coverBlob:Blob|undefined;
+      if(payload.cover){try{coverBlob=await fetchOfflineImage(payload.cover);}catch{throw new Error('The cover image could not be saved for offline use. No download was saved; please try again.');}}
+      let totalBytes=coverBlob?.size||0;
+      const cachedPanels:StoryContent['panels']=[];
+      for(const panel of panels){
+        const blob=await fetchOfflineImage(panel.url);
+        totalBytes+=blob.size;
+        if(totalBytes>200*1024*1024)throw new Error('This story is larger than the 200 MB offline limit. No incomplete download was saved.');
+        cachedPanels.push({...panel,blob});
+        setDownloadProgress({id:comic.id,done:cachedPanels.length,total:sourcePanels.length});
+      }
+      const offlineComic={...comic,cover:payload.cover||undefined};
+      const offlineContent:StoryContent={chapters:payload.chapters||[],panels:cachedPanels};
+      const savedAt=new Date().toISOString();
+      await putOfflineStory({comic:offlineComic,content:offlineContent,coverBlob,savedAt});
+      const nextSaved=saved.includes(comic.id)?saved:[...saved,comic.id];
+      setSaved(nextSaved);
+      localStorage.setItem('pn-saved-stories',JSON.stringify(nextSaved));
+      setDownloadedIds(ids=>ids.includes(comic.id)?ids:[...ids,comic.id]);
+      setOfflineStories(items=>[...items.filter(item=>item.comic.id!==comic.id),{comic:offlineComic,content:offlineContent,coverBlob,savedAt}]);
+      notify('Download saved. Open it from Library → Downloads.');
+    }catch(error){
+      notify(error instanceof Error?error.message:'Download failed. Please try again with a stable connection.');
+    }finally{
+      setDownloadingId('');
+      setDownloadProgress(null);
+    }
+  }
 
   useEffect(() => {
     if (page !== 'missions' || !user) return;
@@ -359,10 +521,18 @@ export default function App() {
 
   useEffect(() => {
     if (!user) {
+      setReaderAgreementAccepted(false); setAuthorAgreementAccepted(false); setAgreementLoaded(false); setAgreementKind(null);
       setProfile(null);
       return;
     }
     let active = true;
+    api.get('/api/agreements').then(result => {
+      if (!active) return;
+      setReaderAgreementAccepted(Boolean(result.data.reader));
+      setAuthorAgreementAccepted(Boolean(result.data.author));
+      setAgreementLoaded(true);
+      if (!result.data.reader && localStorage.getItem('pn-reader-rights-deferred') !== user.userId) setAgreementKind('reader');
+    }).catch(() => { if (active) setAgreementLoaded(true); });
     api.get('/api/me').then(me => {
       if (!active) return;
       setProfile(me.data.profile);
@@ -507,7 +677,7 @@ export default function App() {
       }
     }
   }
-  async function playNarration() {
+  async function playNarration(startChapterNumber?:number) {
     if (!selected) { notify('Open a published novella first.'); return; }
     const audio = narrationAudioRef.current;
     if (audioPaused && audio) {
@@ -535,8 +705,9 @@ export default function App() {
         session.playbackState = 'playing';
       }
     } catch {}
-    let startIndex = 0;
+    let startIndex = startChapterNumber ? Math.max(0, chapters.findIndex(chapter => (chapter.chapterNumber ?? 0) === startChapterNumber)) : 0;
     try {
+      if (startChapterNumber) { await playChapterAudio(startIndex,chapters,selected); return; }
       const saved = await api.get('/api/reading/progress/' + encodeURIComponent(selected.id));
       const progress = saved.data.progress;
       if (progress) {
@@ -548,6 +719,8 @@ export default function App() {
     await playChapterAudio(startIndex,chapters,selected);
   }
   function navigate(next: Page) {
+    if (next === 'writer' && user && !readerAgreementAccepted) { setAgreementKind('reader'); return; }
+    if (next === 'writer' && user && !authorAgreementAccepted) { setAgreementKind('author'); return; }
     if (next === 'admin') {
       if (!isOwner) { notify('Owner access only.'); return; }
       if (!pinVerified) { void openAdminGate(); return; }
@@ -637,14 +810,7 @@ export default function App() {
       const outline = result.data.outline as {title:string;summary:string}[];
       setAdminAiStoryId(storyId);
       setAdminAiTitle(String(result.data.title || ''));
-      setAdminAiOutline(outline);
-      setAdminAiCoverPrompt(String(result.data.coverPrompt || ''));
-      await runAdminAiChapters(storyId,outline,1);
-    } catch (error) {
-      setAdminAiProgress('Generation paused. Your saved progress can be continued below.');
-      notify(error instanceof Error ? error.message : 'The story could not be generated.');
-    } finally {
-      setAdminAiBusy(false);
+      setAdminAiOutline(outline);      setAdminAiCoverPrompt(String(result.data.coverPrompt || ''));      await runAdminAiChapters(storyId,outline,1);    } catch (error) {      setAdminAiProgress('Generation paused. Your saved progress can be continued below.');      notify(error instanceof Error ? error.message : 'The story could not be generated.');    } finally {      setAdminAiBusy(false);
     }
   }
   async function continueAdminStory() {
@@ -662,9 +828,9 @@ export default function App() {
   async function claimDisplayName() {
     const displayName = nameInput.trim();
     if (displayName.length < 3 || displayName.length > 24) { notify('Choose a name between 3 and 24 characters.'); return; }
-    setBusy(true);
     if (!genderPreference) { notify('Choose a gender preference to continue.'); return; }
     if (genrePreferences.length === 0) { notify('Choose at least one genre you enjoy.'); return; }
+    setBusy(true);
     try { const result = await api.post('/api/profile/claim-name', { displayName, genderPreference, genrePreferences }); setProfile(result.data.profile); setRewards(result.data.rewards); setNameRequired(false); setPreferenceStep(false); setRecommendedSelection(''); setPage('recommended'); notify('Your Phantom profile is ready. Here are stories picked for your genres.'); }
     catch (error) { notify(error instanceof Error ? error.message : 'That name could not be reserved. Try another.'); }
     finally { setBusy(false); }
@@ -686,9 +852,36 @@ export default function App() {
   }
   async function createComic(event: React.FormEvent) {
     event.preventDefault();
-    if (!writerTitle.trim() || !writerSynopsis.trim()) {
+    const cleanTitle = writerTitle.trim();
+    const cleanSynopsis = writerSynopsis.trim();
+    const cleanTags = [...new Set(writerTags.split(',').map(tag => tag.trim().replace(/^#/,'').toLowerCase()).filter(Boolean))];
+    if (!cleanTitle || !cleanSynopsis) {
       notify('Add a title and synopsis first.');
       return;
+    }
+    if (cleanTitle.length > 120) {
+      notify('Story titles can be no longer than 120 characters.');
+      return;
+    }
+    if (writerGenre.length < 1 || writerGenre.length > 3) {
+      notify('Choose between 1 and 3 genres.');
+      return;
+    }
+    if (writerTags.length > 240 || cleanTags.length > 10) {
+      notify('Use no more than 10 tags within the 240-character limit.');
+      return;
+    }
+    if (writerStoryType === 'novel' && writerChapters.some(chapter => chapter.title.trim().length > 120 || chapter.content.length > 50000)) {
+      notify('Each chapter title must be 120 characters or less and chapter text must be 50,000 characters or less.');
+      return;
+    }
+    if (scheduleAt) {
+      const scheduledTime = new Date(scheduleAt).getTime();
+      const now = Date.now();
+      if (!Number.isFinite(scheduledTime) || scheduledTime < now + 5 * 60 * 1000 || scheduledTime > now + 365 * 24 * 60 * 60 * 1000) {
+        notify('Choose a publication time at least 5 minutes from now and within the next year.');
+        return;
+      }
     }
     if (writerStoryType === 'comic' && (writerPanels.length < 45 || writerPanels.length > 50)) {
       notify('A comic episode must contain at least 45 and no more than 50 panels.');
@@ -703,13 +896,15 @@ export default function App() {
       return;
     }
     setBusy(true);
+    setSubmissionProgress('Creating your story…');
+    let createdStoryId = '';
     try {
       const created = await api.post('/api/comics', {
-        title: writerTitle.trim(),
-        synopsis: writerSynopsis.trim(),
+        title: cleanTitle,
+        synopsis: cleanSynopsis,
         genre: writerGenre[0],
         genres: writerGenre,
-        tags: [...new Set(writerTags.split(',').map(tag => tag.trim().replace(/^#/,'').toLowerCase()).filter(Boolean))].slice(0,10),
+        tags: cleanTags,
         storyType: writerStoryType,
         coverData: writerCoverData || undefined,
         coverContentType: writerCoverType,
@@ -719,8 +914,10 @@ export default function App() {
         contentWarnings,
       });
       const storyId = created.data.id;
+      createdStoryId = storyId;
       if (writerStoryType === 'comic') {
         for (let start = 0; start < writerPanels.length; start += 5) {
+          setSubmissionProgress('Preparing panels ' + (start + 1) + '–' + Math.min(start + 5, writerPanels.length) + ' of ' + writerPanels.length + '…');
           const batch = await Promise.all(writerPanels.slice(start,start+5).map((file,index) => new Promise<{panelNumber:number;data:string;contentType:string}>((resolve,reject) => {
             const reader = new FileReader();
             reader.onload = () => resolve({panelNumber:start+index+1,data:String(reader.result || '').split(',')[1] || '',contentType:file.type});
@@ -728,12 +925,16 @@ export default function App() {
             reader.readAsDataURL(file);
           })));
           await api.post('/api/comics/' + encodeURIComponent(storyId) + '/content', {storyType:'comic',panels:batch});
+          setSubmissionProgress('Uploaded ' + Math.min(start + 5, writerPanels.length) + ' of ' + writerPanels.length + ' panels.');
         }
       } else {
+        setSubmissionProgress('Uploading ' + writerChapters.length + ' novella chapters…');
         await api.post('/api/comics/' + encodeURIComponent(storyId) + '/content', {storyType:'novel',chapters:writerChapters});
       }
+      setSubmissionProgress('Finishing your submission…');
       setWriterTitle('');
       setScheduleAt('');
+      setSubmissionProgress('');
       setWriterSynopsis('');
       setWriterCoverData('');
       setWriterCoverPreview('');
@@ -747,38 +948,92 @@ export default function App() {
       navigate('writer');
     } catch (error) {
       const detail = error as {message?:string;response?:{data?:{error?:string;message?:string}}};
-      notify(detail.response?.data?.error || detail.response?.data?.message || detail.message || 'Story could not be submitted. Please check the required fields and try again.');
+      const message = detail.response?.data?.error || detail.response?.data?.message || detail.message || 'Story could not be submitted. Please check the required fields and try again.';
+      if (createdStoryId) {
+        setSubmissionProgress('Content upload needs attention for story ' + createdStoryId + '.');
+        notify('Your story record was created, but its content upload did not finish. Check My Stories before submitting it again. ' + message);
+      } else {
+        setSubmissionProgress('Submission did not complete. Your form is still here so you can try again.');
+        notify(message);
+      }
     } finally {
       setBusy(false);
     }
   }
   async function saveManagedStory(event:React.FormEvent) {
     event.preventDefault();
-    if(!managedStory)return;
+    if(!managedStory || busy)return;
+    const cleanTitle=manageTitle.trim();
+    const cleanSynopsis=manageSynopsis.trim();
+    const cleanTags=[...new Set(manageTags.split(',').map(tag=>tag.trim().replace(/^#/,'').toLowerCase()).filter(Boolean))];
+    if(!cleanTitle || cleanTitle.length>120){notify('Enter a story title between 1 and 120 characters.');return;}
+    if(!cleanSynopsis){notify('Add a synopsis before saving.');return;}
+    if(manageGenre.length<1 || manageGenre.length>3){notify('Choose between 1 and 3 genres.');return;}
+    if(manageTags.length>240 || cleanTags.length>10){notify('Use no more than 10 tags within the 240-character limit.');return;}
     setBusy(true);
     try {
-      const result=await api.patch('/api/comics/'+encodeURIComponent(managedStory.id),{title:manageTitle,synopsis:manageSynopsis,genre:manageGenre[0],genres:manageGenre,tags:manageTags.split(',').map(t=>t.trim().replace(/^#/,'')).filter(Boolean),contentWarnings:manageContentWarnings,coverData:manageCoverData||undefined,coverContentType:manageCoverType});
-      const refreshed={...managedStory,title:manageTitle,synopsis:manageSynopsis,genre:manageGenre[0],genres:manageGenre,tags:manageTags.split(',').map(t=>t.trim().replace(/^#/,'')).filter(Boolean),contentWarnings:manageContentWarnings,cover:result.data.cover||managedStory.cover};
-      setManagedStory(refreshed);setMyStories(items=>items.map(item=>item.id===refreshed.id?refreshed:item));setManageCoverData('');notify('Story details saved.');
+      const result=await api.patch('/api/comics/'+encodeURIComponent(managedStory.id),{title:cleanTitle,synopsis:cleanSynopsis,genre:manageGenre[0],genres:manageGenre,tags:cleanTags,contentWarnings:manageContentWarnings,coverData:manageCoverData||undefined,coverContentType:manageCoverType});
+      const refreshed={...managedStory,title:cleanTitle,synopsis:cleanSynopsis,genre:manageGenre[0],genres:manageGenre,tags:cleanTags,contentWarnings:manageContentWarnings,cover:result.data.cover||managedStory.cover};
+      setManagedStory(refreshed);setMyStories(items=>items.map(item=>item.id===refreshed.id?refreshed:item));setManageCoverData('');setManageCoverPreview('');notify('Story details saved.');
     } catch(error){notify(error instanceof Error?error.message:'Story details could not be saved.');}
     finally{setBusy(false);}
   }
   function openChapterEditor(chapter?:StoryContent['chapters'][number]) {
+    const draftKey = 'pn-chapter-draft:' + (user?.userId||'guest') + ':' + (managedStory?.id||'story') + ':' + (chapter?.id||'new');
+    activeChapterDraftKey.current = draftKey;
+    lastCloudDraftSignature.current = '';
+    setChapterCloudStatus('');
+    let recovered = false;
+    try { const saved = JSON.parse(localStorage.getItem(draftKey)||'null'); if(saved && typeof saved.title==='string' && typeof saved.content==='string' && saved.updatedAt) { setChapterTitle(saved.title); setChapterText(saved.content); setChapterThoughts(typeof saved.authorThoughts==='string'?saved.authorThoughts:''); setChapterDraftSavedAt(saved.updatedAt); recovered=true; } } catch { /* Ignore unreadable recovery copy. */ }
     setChapterEditingId(chapter?.id || '');
-    setChapterTitle(chapter?.title || `Chapter ${storyContent.chapters.length + 1}`);
-    setChapterText(chapter?.content || '');
-    setChapterThoughts(chapter?.authorThoughts || '');
+    setChapterOriginalStatus(chapter?.status || 'draft');
+    if(!recovered) { setChapterTitle(chapter?.title || `Chapter ${storyContent.chapters.length + 1}`); setChapterText(chapter?.content || ''); setChapterThoughts(chapter?.authorThoughts || ''); }
     setChapterScheduleAt(chapter?.status==='scheduled'?chapter.scheduleAt?.slice(0,16)||'':'');
     setChapterPreview(false);
     navigate('writerChapter');
   }
-  async function saveChapter(status:'draft'|'published'|'scheduled') {
-    if(!managedStory)return;
-    if(!chapterTitle.trim()||!chapterText.trim()){notify('Add a chapter title and write your chapter first.');return;}
+  async function refreshManagedStoryContent() {
+    if (!managedStory || busy) return;
     setBusy(true);
     try {
-      await api.post('/api/comics/'+encodeURIComponent(managedStory.id)+'/chapters',{chapterId:chapterEditingId||undefined,title:chapterTitle.trim(),content:chapterText,authorThoughts:chapterThoughts,status,scheduleAt:status==='scheduled'&&chapterScheduleAt?new Date(chapterScheduleAt).toISOString():undefined});
+      const result = await api.get('/api/comics/' + encodeURIComponent(managedStory.id) + '/content');
+      if (result.data.storyId !== managedStory.id) throw new Error('The refreshed chapters do not belong to this story.');
+      setStoryContent(result.data);
+      notify('Chapter list refreshed.');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Chapter list could not be refreshed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveChapter(status:'draft'|'published'|'scheduled') {
+    if(!managedStory || busy)return;
+    const cleanTitle=chapterTitle.trim(), cleanContent=chapterText.trim(), cleanThoughts=chapterThoughts.trim();
+    if(!cleanTitle||!cleanContent){notify('Add a chapter title and write your chapter first.');return;}
+    if(cleanTitle.length>120){notify('Chapter titles must be 120 characters or fewer.');return;}
+    if(cleanContent.length>50000){notify('Chapter text must be 50,000 characters or fewer.');return;}
+    if(cleanThoughts.length>5000){notify("Author's Thoughts must be 5,000 characters or fewer.");return;}
+    let scheduledAt:string|undefined;
+    if(status==='scheduled'){
+      const selectedTime=new Date(chapterScheduleAt).getTime();
+      const now=Date.now();
+      if(!chapterScheduleAt||!Number.isFinite(selectedTime)){notify('Choose a valid publication date and time.');return;}
+      if(selectedTime<now+5*60*1000){notify('Choose a time at least 5 minutes from now.');return;}
+      if(selectedTime>now+365*24*60*60*1000){notify('Scheduling is limited to one year ahead.');return;}
+      scheduledAt=new Date(selectedTime).toISOString();
+    }
+    setBusy(true);
+    try {
+      await api.post('/api/comics/'+encodeURIComponent(managedStory.id)+'/chapters',{chapterId:chapterEditingId||undefined,title:cleanTitle,content:cleanContent,authorThoughts:cleanThoughts,status,scheduleAt:scheduledAt});
+      const draftBase = 'pn-chapter-draft:' + (user?.userId||'guest') + ':' + managedStory.id + ':';
+      localStorage.removeItem(draftBase + (chapterEditingId||'new'));
+      localStorage.removeItem(draftBase + 'new');
+      activeChapterDraftKey.current = '';
+      lastCloudDraftSignature.current = '';
+      setChapterDraftSavedAt(''); setChapterCloudStatus('');
       const refreshed=await api.get('/api/comics/'+encodeURIComponent(managedStory.id)+'/content');
+      if(refreshed.data.storyId!==managedStory.id)throw new Error('The refreshed chapters do not belong to this story.');
       setStoryContent(refreshed.data);setManageTab(status==='published'?'Published':status==='scheduled'?'Scheduled':'Drafts');setChapterPreview(false);
       notify(status==='published'?'Chapter published.':status==='scheduled'?'Chapter scheduled for publication.':'Chapter saved to Drafts.');navigate('writerManage');
     }catch(error){notify(error instanceof Error?error.message:'Chapter could not be saved.');}
@@ -940,19 +1195,25 @@ export default function App() {
       notify('Push notifications are turned off on this device.');
     } catch (error) { notify(error instanceof Error ? error.message : 'Notification settings could not be changed.'); }
   }
+  function openChapter(chapter:StoryContent['chapters'][number]) { stopNarration(); setSelectedChapter(chapter); setAutoScrollEnabled(false); navigate('reader'); }
+  function openEpisode(episodeNumber:number) { setSelectedEpisodeNumber(episodeNumber); setAutoScrollEnabled(false); navigate('reader'); }
+
   async function openComic(comic: Comic) {
     try {
       const cached = await getOfflineStory(comic.id);
       if (cached) {
         if (selected?.id !== comic.id) stopNarration();
         setSelected(cached.comic);
+        setSelectedChapter(null);
+        setSelectedEpisodeNumber(1);
+        setAutoScrollEnabled(false);
         setStoryContent(cached.content);
         setDownloadedIds(ids => ids.includes(comic.id) ? ids : [...ids, comic.id]);
         navigate('comic');
         return;
       }
-      if (!navigator.onLine && downloadedIds.includes(comic.id)) {
-        notify('The offline copy could not be found on this device. Connect to the internet and download this story again.');
+      if (!navigator.onLine) {
+        notify('This story has no saved offline copy on this device. Connect to the internet, download it from the story page, then open it from Library → Downloads.');
         return;
       }
     } catch {
@@ -960,8 +1221,51 @@ export default function App() {
     }
     if (selected?.id !== comic.id) stopNarration();
     setSelected(comic);
+    setSelectedChapter(null);
+    setSelectedEpisodeNumber(1);
+    setAutoScrollEnabled(false);
     navigate('comic');
   }
+
+  useEffect(() => {
+    if (page !== 'writerChapter' || !managedStory || !user) return;
+    const draftKey = 'pn-chapter-draft:' + user.userId + ':' + managedStory.id + ':' + (chapterEditingId || 'new');
+    const timer = window.setTimeout(() => {
+      const updatedAt = new Date().toISOString();
+      try { localStorage.setItem(draftKey, JSON.stringify({title:chapterTitle,content:chapterText,authorThoughts:chapterThoughts,updatedAt})); setChapterDraftSavedAt(updatedAt); }
+      catch { notify('Local draft storage is full. Save your chapter to your account.'); }
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [page,managedStory?.id,user?.userId,chapterEditingId,chapterTitle,chapterText,chapterThoughts]);
+
+  useEffect(() => {
+    if (page !== 'writerChapter' || !managedStory || !user || !chapterTitle.trim() || !chapterText.trim()) return;
+    // Existing published/scheduled chapters must never be silently demoted by draft autosave.
+    if (chapterEditingId && chapterOriginalStatus !== 'draft') return;
+    const draftKey = 'pn-chapter-draft:' + user.userId + ':' + managedStory.id + ':' + (chapterEditingId || 'new');
+    if (activeChapterDraftKey.current && activeChapterDraftKey.current !== draftKey) return;
+    const signature = JSON.stringify([user.userId, managedStory.id, chapterEditingId, chapterTitle, chapterText, chapterThoughts]);
+    if (signature === lastCloudDraftSignature.current) return;
+    const timer = window.setTimeout(async () => {
+      setChapterCloudStatus('Saving to your account…');
+      try {
+        const result = await api.post('/api/comics/' + encodeURIComponent(managedStory.id) + '/chapters', {
+          chapterId: chapterEditingId || undefined,
+          title: chapterTitle.trim(), content: chapterText.trim(), authorThoughts: chapterThoughts.trim(), status: 'draft'
+        });
+        if (activeChapterDraftKey.current && activeChapterDraftKey.current !== draftKey) return;
+        if (!chapterEditingId && result.data?.id) {
+          setChapterEditingId(result.data.id);
+          activeChapterDraftKey.current = 'pn-chapter-draft:' + user.userId + ':' + managedStory.id + ':' + result.data.id;
+        }
+        lastCloudDraftSignature.current = signature;
+        setChapterCloudStatus('Saved to your account');
+      } catch {
+        setChapterCloudStatus('Not synced yet · device copy saved');
+      }
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [page,managedStory?.id,user?.userId,chapterEditingId,chapterOriginalStatus,chapterTitle,chapterText,chapterThoughts]);
 
   if (loading)
     return (
@@ -1135,18 +1439,25 @@ export default function App() {
                 </button>
               )}
             </div>
+            <div className="home-story-switch" role="tablist" aria-label="Story type">
+              <button className={homeStoryTab==='Novel'?'active':''} onClick={()=>setHomeStoryTab('Novel')}>Novel</button>
+              <button className={homeStoryTab==='Comic'?'active':''} onClick={()=>setHomeStoryTab('Comic')}>Comic</button>
+            </div>
+            <div className="home-genre-rail" aria-label="Filter by genre">
+              {['All','Fantasy','Romance','Horror','Action','Mystery','Adventure'].map(genre=><button key={genre} className={homeGenre===genre?'active':''} onClick={()=>setHomeGenre(genre)}>{genre}</button>)}
+            </div>
             <div className="section-title">
               <div>
                 <span className="eyebrow">YOUR NEXT ADVENTURE</span>
-                <h2>Featured stories</h2>
+                <h2>{homeGenre==='All'?'Featured '+(homeStoryTab==='Novel'?'novels':'comics'):homeGenre+' '+(homeStoryTab==='Novel'?'novels':'comics')}</h2>
               </div>
               <button className="text-btn" onClick={() => navigate('explore')}>
                 See all <ArrowLeft className="flip" size={16} />
               </button>
             </div>
-            {visibleComics.length ? (
+            {homeStories.length ? (
               <div className="comic-grid">
-                {visibleComics.map(comic => (
+                {homeStories.map(comic => (
                   <ComicCard
                     key={comic.id}
                     comic={comic}
@@ -1198,14 +1509,12 @@ export default function App() {
               <div className="comic-grid">
                 {visibleComics.map(c => (
                   <ComicCard
-                    key={c.id}
-                    comic={c}
+                    key={c.id}                    comic={c}
                     onOpen={() => openComic(c)}
                     onCreator={() => openCreator(c.authorId)}
                   />
                 ))}
-              </div>
-            ) : (
+              </div>            ) : (
               <Empty
                 title="No published stories yet"
                 text="New novels and comics appear here only after owner review and approval."
@@ -1218,10 +1527,8 @@ export default function App() {
                 <p>
                   Submit a novel or comic for review and manage it in Writer Studio.
                 </p>
-              </div>
-              <button
-                className="gold-btn"
-                onClick={() => (user ? navigate('writer') : signIn())}
+              </div>              <button
+                className="gold-btn"                onClick={() => (user ? navigate('writer') : signIn())}
               >
                 Be a writer <Plus size={17} />
               </button>
@@ -1242,12 +1549,9 @@ export default function App() {
                 value={query}
                 onChange={e => setQuery(e.target.value)}
                 placeholder="Search stories or creators…"
-              />
-            </div>
-            {visibleComics.length ? (
-              <div className="comic-grid">
-                {visibleComics.map(c => (
-                  <ComicCard
+              />            </div>
+            {visibleComics.length ? (              <div className="comic-grid">
+                {visibleComics.map(c => (                  <ComicCard
                     key={c.id}
                     comic={c}
                     onOpen={() => openComic(c)}
@@ -1265,40 +1569,20 @@ export default function App() {
         )}
 
         {page === 'library' && (
-          <section>
-            <PageHeading
-              eyebrow="YOUR PERSONAL SHELF"
-              title="My Library"
-              subtitle="Keep track of novels and comics you save and read."
-            />
-            <div className="tabs">
-              <button
-                className={libraryTab === 'Saved' ? 'active' : ''}
-                onClick={() => setLibraryTab('Saved')}
-              >
-                Saved
-              </button>
-              <button
-                className={libraryTab === 'Reading' ? 'active' : ''}
-                onClick={() => setLibraryTab('Reading')}
-              >
-                In progress
-              </button>
+          <section className="advanced-library">
+            <div className="library-heading-row"><PageHeading eyebrow="YOUR PERSONAL SHELF" title="My Library" subtitle="Your saved stories, reading progress, downloads and personal collections." /><button className="outline-btn" onClick={()=>void refreshLibraryData()} disabled={libraryRefreshing}>{libraryRefreshing?'Refreshing…':<><RefreshCw size={15}/> Refresh Library</>}</button></div>
+            <div className="library-overview">
+              <div><b>{saved.length}</b><span>Saved stories</span></div>
+              <div><b>{downloadedIds.length}</b><span>Offline downloads</span></div>
+              <div><b>{readingLists.length}</b><span>Collections</span></div>
             </div>
-            {libraryTab === 'Saved' && saved.length ? (
-              <div className="comic-grid">
-                {comics.filter(c=>saved.includes(c.id)).map(c=>(<div className="library-story-card" key={c.id}><ComicCard comic={c} onOpen={()=>openComic(c)} onCreator={()=>openCreator(c.authorId)}/><button className={downloadedIds.includes(c.id)?'downloaded-btn':'outline-btn'} disabled={downloadingId===c.id||downloadedIds.includes(c.id)} onClick={()=>downloadStory(c)}>{downloadingId===c.id?'Downloading…':downloadedIds.includes(c.id)?<><Check size={15}/> Downloaded</>:<><Download size={15}/> Download</>}</button></div>))}
-              </div>
-            ) : (
-              <Empty
-                title={
-                  libraryTab === 'Saved'
-                    ? 'Your shelf is empty'
-                    : 'Nothing in progress'
-                }
-                text="Save a published comic from its details page to find it here."
-              />
-            )}
+            <div className="tabs library-tabs">
+              {(['Saved','Reading','Downloads','Collections'] as const).map(tab=><button key={tab} className={libraryTab===tab?'active':''} onClick={()=>setLibraryTab(tab)}>{tab}</button>)}
+            </div>
+            {libraryTab==='Saved' && (saved.length ? <div className="comic-grid">{comics.filter(c=>saved.includes(c.id)).map(c=><div className="library-story-card" key={c.id}><ComicCard comic={c} onOpen={()=>openComic(c)} onCreator={()=>openCreator(c.authorId)}/><button className="outline-btn" disabled={downloadingId===c.id} onClick={()=>downloadStory(c)}>{downloadingId===c.id?(downloadProgress?.id===c.id&&downloadProgress.total>0?'Saving images '+downloadProgress.done+'/'+downloadProgress.total+'…':'Preparing download…'):offlineStories.some(item=>item.comic.id===c.id&&item.content.panels.every(panel=>Boolean(panel.blob))&&(!item.comic.cover||Boolean(item.coverBlob)))?<><Check size={15}/> Downloaded</>:<><Download size={15}/> {downloadedIds.includes(c.id)?'Update offline copy':'Download for offline'}</>}</button><button className="outline-btn" onClick={()=>removeSavedStory(c.id)}>Remove from saved</button></div>)}{saved.filter(id=>!comics.some(c=>c.id===id)).map(id=><div className="library-story-card" key={id} style={{padding:16,border:'1px solid var(--line)',borderRadius:14,background:'var(--card)',display:'grid',gap:10}}><b>Saved story unavailable</b><small style={{color:'var(--muted)',lineHeight:1.5}}>This story is no longer in the current catalogue. If you downloaded it, find it in Downloads.</small><button className="outline-btn" onClick={()=>removeSavedStory(id)}>Remove from saved</button></div>)}</div> : <Empty title="Your shelf is empty" text="Save a published novel or comic from its story page and it will appear here." />)}
+            {libraryTab==='Reading' && (continueReading?.comic ? <button className="continue-reading-card library-continue-card" onClick={()=>openComic(continueReading.comic)}><span className="eyebrow">CONTINUE READING</span><b>{continueReading.comic.title}</b><small>{continueReading.progress?.chapterNumber?'Chapter '+continueReading.progress.chapterNumber:'Your last reading position'}</small><span className="continue-reading-action">Continue where you stopped →</span></button> : <Empty title="Nothing in progress yet" text="When you start reading a story, your latest reading position will appear here." />)}
+            {libraryTab==='Downloads' && (offlineStories.length ? <div className="comic-grid">{offlineStories.map(item=><div className="library-story-card" key={item.comic.id}><ComicCard comic={{...item.comic,cover:offlineCoverUrls[item.comic.id]||item.comic.cover}} onOpen={()=>openComic(item.comic)} onCreator={()=>openCreator(item.comic.authorId)}/>{item.content.panels.every(panel=>Boolean(panel.blob))&&(!item.comic.cover||Boolean(item.coverBlob))?<span className="downloaded-btn"><Check size={15}/> Available offline</span>:<span className="notice-card">Needs an updated offline copy</span>}<small className="offline-saved-at">Saved {new Date(item.savedAt).toLocaleDateString()}</small><button className="outline-btn" onClick={()=>removeOfflineDownload(item.comic.id)}>Remove download</button></div>)}</div> : <Empty title="No offline downloads yet" text="Download a story from your saved shelf to read it without an internet connection." />)}
+            {libraryTab==='Collections' && (user ? <><div className="library-collection-header"><p>Organise your favourite stories into personal shelves.</p><button className="gold-btn" onClick={()=>navigate('readingLists')}>Manage collections <Plus size={15}/></button></div>{readingLists.length ? <div className="library-collections">{readingLists.map(list=><button className="library-collection-card" key={list.id} onClick={()=>navigate('readingLists')}><span className="collection-icon"><Library size={20}/></span><span><b>{list.title}</b><small>{(list.stories||[]).length} stories · Personal collection</small></span><span className="chevron">›</span></button>)}</div> : <Empty title="Create your first collection" text="Make collections for fantasy favourites, stories to read later, or any theme you like." />}</> : <SignInPanel onSignIn={signIn}/>)}
           </section>
         )}
 
@@ -1378,6 +1662,18 @@ export default function App() {
                   />
                   <ProfileLink icon={<Library/>} title="Reading lists" desc="Organise stories into your own collections" onClick={()=>navigate('readingLists')}/>
                   <ProfileLink
+                    icon={<ShieldCheck />}
+                    title="Reader Rights & Guidelines"
+                    desc="Review the rules for reading and using Phantom Novels"
+                    onClick={() => setAgreementKind('reader')}
+                  />
+                  <ProfileLink
+                    icon={<BookOpen />}
+                    title="Author Rights & Guidelines"
+                    desc="Review the rules for publishing stories"
+                    onClick={() => setAgreementKind('author')}
+                  />
+                  <ProfileLink
                     icon={<BookOpen />}
                     title="Be a Writer"
                     desc="Your comics, submissions and drafts"
@@ -1443,7 +1739,7 @@ export default function App() {
                   {story.cover ? <img src={story.cover} alt="" /> : <div className="creator-book-placeholder"><BookOpen size={30}/></div>}
                   <span><b>{story.title}</b><small>{story.storyType==='novel'?'Novella':'Comic'} · {story.status}</small><small>{story.chapterCount||story.panelCount||0} {story.storyType==='novel'?'chapters':'panels'}</small></span>
                 </button>)}</div> : <Empty title="Your bookshelf is empty" text="Stories you create will appear here so you can manage them anytime."/>}
-                <div className="writer-invite"><div><span className="eyebrow">START SOMETHING NEW</span><h2>Create another story</h2><p>Start a completely separate comic or novella. Your existing books will remain saved.</p></div><button className="gold-btn" onClick={()=>{setWriterTitle('');setWriterSynopsis('');setWriterTags('');setWriterPanels([]);setWriterChapters([{title:'Chapter 1',content:''}]);setWriterCoverData('');setWriterCoverPreview('');navigate('writerCreate');}}>Create new story <Plus size={17}/></button></div>
+                <div className="writer-invite"><div><span className="eyebrow">START SOMETHING NEW</span><h2>Create another story</h2><p>Start a completely separate comic or novella. Your existing books will remain saved.</p></div><button className="gold-btn" onClick={()=>{setWriterTitle('');setWriterSynopsis('');setWriterTags('');setSubmissionProgress('');setWriterPanels([]);setWriterChapters([{title:'Chapter 1',content:''}]);setWriterCoverData('');setWriterCoverPreview('');navigate('writerCreate');}}>Create new story <Plus size={17}/></button></div>
               </>
             )}
           </section>
@@ -1463,7 +1759,8 @@ export default function App() {
                     <select value={writerStoryType} onChange={e => setWriterStoryType(e.target.value as 'comic'|'novel')}><option value="comic">Comic</option><option value="novel">Novella</option></select>
                   </label>
                   <label>{writerStoryType === 'comic' ? 'Comic title' : 'Novella title'}
-                    <input value={writerTitle} onChange={e => setWriterTitle(e.target.value)} placeholder="Enter story title" required />
+                    <input value={writerTitle} onChange={e => setWriterTitle(e.target.value)} placeholder="Enter story title" required maxLength={120}/>
+                    <small className="muted">{writerTitle.length}/120 characters</small>
                   </label>
                   <label>Book cover (optional)
                     <input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => {
@@ -1486,18 +1783,19 @@ export default function App() {
                     <div className="writer-content-upload">
                       <div className="section-title"><h3>Novella chapters</h3><button type="button" className="outline-btn" onClick={()=>setWriterChapters(items=>[...items,{title:'Chapter '+(items.length+1),content:''}])}><Plus size={15}/> Add chapter</button></div>
                       {writerChapters.map((chapter,index)=><div className="chapter-editor" key={index}>
-                        <label>Chapter {index+1} title<input value={chapter.title} onChange={e=>setWriterChapters(items=>items.map((item,i)=>i===index?{...item,title:e.target.value}:item))} required/></label>
-                        <label>Chapter text<textarea value={chapter.content} onChange={e=>setWriterChapters(items=>items.map((item,i)=>i===index?{...item,content:e.target.value}:item))} rows={7} required/></label>
+                        <label>Chapter {index+1} title<input value={chapter.title} onChange={e=>setWriterChapters(items=>items.map((item,i)=>i===index?{...item,title:e.target.value}:item))} required maxLength={120}/><small className="muted">{chapter.title.length}/120 characters</small></label>
+                        <label>Chapter text<textarea value={chapter.content} onChange={e=>setWriterChapters(items=>items.map((item,i)=>i===index?{...item,content:e.target.value}:item))} rows={7} maxLength={50000} required/><small className="muted">{chapter.content.length.toLocaleString()} characters</small></label>
                         {writerChapters.length>1&&<button type="button" className="outline-btn" onClick={()=>setWriterChapters(items=>items.filter((_item,i)=>i!==index))}>Remove chapter</button>}
                       </div>)}
                     </div>
                   )}
                   <div className="writer-genre-field"><strong>Genres</strong><small>Select up to 3 genres that best describe your story.</small><div className="writer-genre-options">{genres.map(g=><button type="button" key={g} className={writerGenre.includes(g)?'selected':''} aria-pressed={writerGenre.includes(g)} onClick={()=>setWriterGenre(current=>current.includes(g)?current.filter(item=>item!==g):current.length>=3?current:[...current,g])}>{writerGenre.includes(g)&&<Check size={13}/>} {g}</button>)}</div><small>{writerGenre.length}/3 selected</small></div>
-                  <label>Story tags (optional)<input value={writerTags} onChange={e=>setWriterTags(e.target.value)} placeholder="magic, adventure, school life" maxLength={240}/><small className="muted">Separate tags with commas. Add up to 10 tags.</small></label>
+                  <label>Story tags (optional)<input value={writerTags} onChange={e=>setWriterTags(e.target.value)} placeholder="magic, adventure, school life" maxLength={240}/><small className="muted">Separate tags with commas. Add up to 10 tags. {writerTags.length}/240 characters.</small></label>
                   <div className="writer-genre-field"><strong>Content warnings (optional)</strong><small>Help readers know about potentially sensitive themes.</small><div className="writer-genre-options">{['Violence','Strong language','Mature themes','Scary scenes'].map(item=><button type="button" key={item} className={contentWarnings.includes(item)?'selected':''} onClick={()=>setContentWarnings(current=>current.includes(item)?current.filter(value=>value!==item):[...current,item])}>{contentWarnings.includes(item)&&<Check size={13}/>} {item}</button>)}</div></div>
-                  <label>Synopsis<textarea value={writerSynopsis} onChange={e=>setWriterSynopsis(e.target.value)} rows={4} placeholder="Introduce the story…" required/></label>
-                  <label>Optional scheduled publication time<input type="datetime-local" value={scheduleAt} min={new Date(Date.now()+5*60*1000).toISOString().slice(0,16)} onChange={e=>setScheduleAt(e.target.value)}/><small className="muted">Your story still needs owner approval.</small></label>
+                  <label>Synopsis<textarea value={writerSynopsis} onChange={e=>setWriterSynopsis(e.target.value)} rows={4} placeholder="Introduce the story…" required/><small className="muted">{writerSynopsis.length.toLocaleString()} characters</small></label>
+                  <label>Optional scheduled publication time<input type="datetime-local" value={scheduleAt} min={new Date(Date.now()+5*60*1000).toISOString().slice(0,16)} max={new Date(Date.now()+365*24*60*60*1000).toISOString().slice(0,16)} onChange={e=>setScheduleAt(e.target.value)}/><small className="muted">Your story still needs owner approval.</small></label>
                   <button className="gold-btn" disabled={busy || writerGenre.length===0}>{busy?'Submitting…':'Submit for review'} <Upload size={16}/></button>
+                  {submissionProgress && <div className="notice-card" role="status"><ShieldCheck size={18}/><span>{submissionProgress}</span></div>}
                 </form>
                 <div className="notice-card"><ShieldCheck size={18}/><span>Submission status is visible to you. Your existing books remain on your bookshelf.</span></div>
               </>
@@ -1573,7 +1871,8 @@ export default function App() {
                       {writerChapters.map((chapter,index) => (
                         <div className="chapter-editor" key={index}>
                           <label>Chapter {index+1} title
-                            <input value={chapter.title} onChange={e => setWriterChapters(items => items.map((item,i) => i === index ? {...item,title:e.target.value} : item))} placeholder={`Chapter ${index+1}`} required />
+                            <input value={chapter.title} onChange={e => setWriterChapters(items => items.map((item,i) => i === index ? {...item,title:e.target.value} : item))} placeholder={`Chapter ${index+1}`} maxLength={120} required />
+                            <small className="muted">{chapter.title.length}/120 characters</small>
                           </label>
                           <label>Chapter text
                             <textarea value={chapter.content} onChange={e => setWriterChapters(items => items.map((item,i) => i === index ? {...item,content:e.target.value} : item))} rows={7} placeholder="Write your chapter here…" required />
@@ -1641,12 +1940,12 @@ export default function App() {
             <BackButton onClick={()=>navigate('writer')}/>
             <div className="writer-book-heading"><div><PageHeading eyebrow="MY BOOKSHELF" title={managedStory.title} subtitle={`${managedStory.storyType==='novel'?'Novella':'Comic'} · ${managedStory.status}`}/></div><button className="gold-btn" onClick={()=>managedStory.storyType==='novel'?openChapterEditor():document.getElementById('episode-upload')?.scrollIntoView({behavior:'smooth'})}>{managedStory.storyType==='novel'?'Create chapter':'Add episode'}</button></div>
             <div className="writer-analytics-panel"><span className="eyebrow">STORY PERFORMANCE</span><div className="stats-grid"><Stat value={writerAnalytics?.views??'—'} label="Views"/><Stat value={writerAnalytics?.readers??'—'} label="Readers"/><Stat value={writerAnalytics?.reviewCount??'—'} label="Reviews"/><Stat value={writerAnalytics?.averageRating?writerAnalytics.averageRating.toFixed(1)+'/5':'—'} label="Rating"/></div><small className="muted">Reader activity and ratings update as your story is read and reviewed.</small></div>
-            <div className="writer-tabs">{(['Drafts','Published','Scheduled','Trash Bin','Info Settings'] as const).map(tab=><button key={tab} className={manageTab===tab?'active':''} onClick={()=>setManageTab(tab)}>{tab}</button>)}</div>
-            {manageTab==='Info Settings' ? <div className="form-card writer-settings-card"><h2>Info Settings</h2><form onSubmit={saveManagedStory}><label>Book title<input value={manageTitle} onChange={e=>setManageTitle(e.target.value)} required maxLength={120}/></label><label>Synopsis<textarea value={manageSynopsis} onChange={e=>setManageSynopsis(e.target.value)} rows={4} required/></label><div className="writer-genre-field"><strong>Genres</strong><small>Select up to 3 genres that best describe this story.</small><div className="writer-genre-options">{genres.map(g=><button type="button" key={g} className={manageGenre.includes(g)?'selected':''} aria-pressed={manageGenre.includes(g)} onClick={()=>setManageGenre(current=>current.includes(g)?current.filter(item=>item!==g):current.length>=3?current:[...current,g])}>{manageGenre.includes(g)&&<Check size={13}/>} {g}</button>)}</div><small>{manageGenre.length}/3 selected</small></div><label>Tags<input value={manageTags} onChange={e=>setManageTags(e.target.value)} placeholder="magic, adventure, friendship"/></label><div className="writer-genre-field"><strong>Content warnings</strong><small>Readers will see these before opening the story.</small><div className="writer-genre-options">{['Violence','Strong language','Mature themes','Scary scenes'].map(item=><button type="button" key={item} className={manageContentWarnings.includes(item)?'selected':''} onClick={()=>setManageContentWarnings(current=>current.includes(item)?current.filter(value=>value!==item):[...current,item])}>{manageContentWarnings.includes(item)&&<Check size={13}/>} {item}</button>)}</div></div><label>Change book cover<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>5*1024*1024||!['image/jpeg','image/png','image/webp'].includes(file.type)){notify('Choose a JPG, PNG or WebP cover no larger than 5 MB.');e.target.value='';return;}const reader=new FileReader();reader.onload=()=>{const data=String(reader.result||'');setManageCoverData(data.split(',')[1]||'');setManageCoverType(file.type);setManageCoverPreview(data);};reader.readAsDataURL(file);}}/><small className="muted">Upload a JPG, PNG or WebP cover up to 5 MB.</small></label>{manageCoverPreview&&<img src={manageCoverPreview} alt="Cover preview" className="manage-cover-preview"/>}<button className="gold-btn" disabled={busy}>{busy?'Saving…':'Save settings'}</button></form></div> : managedStory.storyType==='novel' ? <><div className="writer-chapter-toolbar"><span>{storyContent.chapters.filter(ch=>manageTab==='Drafts'?(ch.status||'draft')==='draft':manageTab==='Published'?ch.status==='published':manageTab==='Scheduled'?ch.status==='scheduled':ch.status==='trashed').length} chapters</span><button className="gold-btn" onClick={()=>openChapterEditor()}>Create chapter <Plus size={16}/></button></div><div className="writer-chapter-list">{storyContent.chapters.filter(ch=>manageTab==='Drafts'?(ch.status||'draft')==='draft':manageTab==='Published'?ch.status==='published':manageTab==='Scheduled'?ch.status==='scheduled':ch.status==='trashed').map(ch=><button className="writer-chapter-row" key={ch.id} onClick={()=>openChapterEditor(ch)}><span><b>{ch.title}</b><small>{ch.content.trim().split(/\\s+/).filter(Boolean).length} Words · {ch.status||'published'}{ch.scheduleAt?' · '+new Date(ch.scheduleAt).toLocaleString():''}</small></span><span>Vol.{ch.chapterNumber}　›</span></button>)}{!storyContent.chapters.some(ch=>manageTab==='Drafts'?(ch.status||'draft')==='draft':manageTab==='Published'?ch.status==='published':manageTab==='Scheduled'?ch.status==='scheduled':ch.status==='trashed')&&<Empty title={`No ${manageTab.toLowerCase()} chapters yet`} text="Create a chapter to start writing."/>}</div></> : <div className="form-card" id="episode-upload"><h2>Comic episodes</h2><div className="comic-panel-reader">{storyContent.panels.map(panel=><img key={panel.id} src={panel.url} alt={'Panel '+panel.panelNumber}/>)}</div><form onSubmit={addManagedContent}><h3>Add next episode (45–50 panels)</h3><input type="file" accept="image/*" multiple onChange={e=>setManagePanels(Array.from(e.target.files||[]))}/><small className="muted">{managePanels.length} panels selected</small><button className="gold-btn" disabled={busy}>{busy?'Adding…':'Add episode panels'}</button></form></div>}
+            <div className="writer-tabs">{(['Drafts','Published','Scheduled','Trash Bin','Info Settings'] as const).map(tab=><button key={tab} className={manageTab===tab?'active':''} onClick={()=>setManageTab(tab)}>{tab}{tab!=='Info Settings'&&managedStory.storyType==='novel'&&<small className="writer-tab-count">{storyContent.chapters.filter(ch=>tab==='Drafts'?(ch.status||'draft')==='draft':tab==='Published'?ch.status==='published':tab==='Scheduled'?ch.status==='scheduled':ch.status==='trashed').length}</small>}</button>)}</div>
+            {manageTab==='Info Settings' ? <div className="form-card writer-settings-card"><h2>Info Settings</h2><form onSubmit={saveManagedStory}><label>Book title<input value={manageTitle} onChange={e=>setManageTitle(e.target.value)} required maxLength={120}/><small className="muted">{manageTitle.length}/120 characters</small></label><label>Synopsis<textarea value={manageSynopsis} onChange={e=>setManageSynopsis(e.target.value)} rows={4} required/><small className="muted">{manageSynopsis.length.toLocaleString()} characters</small></label><div className="writer-genre-field"><strong>Genres</strong><small>Select up to 3 genres that best describe this story.</small><div className="writer-genre-options">{genres.map(g=><button type="button" key={g} className={manageGenre.includes(g)?'selected':''} aria-pressed={manageGenre.includes(g)} onClick={()=>setManageGenre(current=>current.includes(g)?current.filter(item=>item!==g):current.length>=3?current:[...current,g])}>{manageGenre.includes(g)&&<Check size={13}/>} {g}</button>)}</div><small>{manageGenre.length}/3 selected</small></div><label>Tags<input value={manageTags} onChange={e=>setManageTags(e.target.value)} placeholder="magic, adventure, friendship" maxLength={240}/><small className="muted">{manageTags.length}/240 characters · {manageTags.split(',').map(tag=>tag.trim()).filter(Boolean).length}/10 tags · Separate tags with commas.</small></label><div className="writer-genre-field"><strong>Content warnings</strong><small>Readers will see these before opening the story.</small><div className="writer-genre-options">{['Violence','Strong language','Mature themes','Scary scenes'].map(item=><button type="button" key={item} className={manageContentWarnings.includes(item)?'selected':''} onClick={()=>setManageContentWarnings(current=>current.includes(item)?current.filter(value=>value!==item):[...current,item])}>{manageContentWarnings.includes(item)&&<Check size={13}/>} {item}</button>)}</div></div><label>Change book cover<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>5*1024*1024||!['image/jpeg','image/png','image/webp'].includes(file.type)){notify('Choose a JPG, PNG or WebP cover no larger than 5 MB.');e.target.value='';return;}const reader=new FileReader();reader.onload=()=>{const data=String(reader.result||'');setManageCoverData(data.split(',')[1]||'');setManageCoverType(file.type);setManageCoverPreview(data);};reader.readAsDataURL(file);}}/><small className="muted">Upload a JPG, PNG or WebP cover up to 5 MB.</small></label>{manageCoverPreview&&<img src={manageCoverPreview} alt="Cover preview" className="manage-cover-preview"/>}<button className="gold-btn" disabled={busy}>{busy?'Saving…':'Save settings'}</button></form></div> : managedStory.storyType==='novel' ? <>{(() => { const matchesTab=(ch:StoryContent['chapters'][number])=>manageTab==='Drafts'?(ch.status||'draft')==='draft':manageTab==='Published'?ch.status==='published':manageTab==='Scheduled'?ch.status==='scheduled':ch.status==='trashed'; const filtered=storyContent.chapters.filter(ch=>matchesTab(ch)&&(!chapterListSearch.trim()||(ch.title+' '+ch.content).toLowerCase().includes(chapterListSearch.trim().toLowerCase()))); const ordered=[...filtered].sort((a,b)=>chapterListSort==='title'?a.title.localeCompare(b.title):chapterListSort==='oldest'?(a.chapterNumber||0)-(b.chapterNumber||0):(b.chapterNumber||0)-(a.chapterNumber||0)); return <><div className="writer-chapter-toolbar"><span>{filtered.length} of {storyContent.chapters.filter(matchesTab).length} chapters</span><div className="writer-chapter-toolbar-actions"><button className="outline-btn" disabled={busy} onClick={refreshManagedStoryContent}>↻ Refresh</button>{manageTab!=='Trash Bin'&&<button className="gold-btn" onClick={()=>openChapterEditor()}>Create chapter <Plus size={16}/></button>}</div></div><div className="writer-chapter-filters"><label><Search size={16}/><input value={chapterListSearch} onChange={event=>setChapterListSearch(event.target.value)} placeholder="Search chapter titles or text…"/></label><select aria-label="Sort chapters" value={chapterListSort} onChange={event=>setChapterListSort(event.target.value as 'newest'|'oldest'|'title')}><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="title">Title A–Z</option></select></div><div className="writer-chapter-list">{ordered.map(ch=><button className="writer-chapter-row" key={ch.id} onClick={()=>openChapterEditor(ch)}><span><b>{ch.title}</b><small>{ch.content.trim().split(/\\s+/).filter(Boolean).length} Words · {ch.status||'draft'}{ch.scheduleAt?' · Publishes '+new Date(ch.scheduleAt).toLocaleString():''}</small></span><span>Ch.{ch.chapterNumber||'—'}　›</span></button>)}{!filtered.length&&<Empty title={chapterListSearch.trim()?'No matching chapters':`No ${manageTab.toLowerCase()} chapters yet`} text={chapterListSearch.trim()?'Try another search term.':manageTab==='Trash Bin'?'Trash and restore actions are not available yet. Your chapters have not been deleted.':'Create a chapter to start writing.'}/>}</div></>; })()}</> : <div className="form-card" id="episode-upload"><h2>Comic episodes</h2><div className="comic-panel-reader">{storyContent.panels.map(panel=><img key={panel.id} src={panel.url} alt={'Panel '+panel.panelNumber}/>)}</div><form onSubmit={addManagedContent}><h3>Add next episode (45–50 panels)</h3><input type="file" accept="image/*" multiple onChange={e=>setManagePanels(Array.from(e.target.files||[]))}/><small className="muted">{managePanels.length} panels selected</small><button className="gold-btn" disabled={busy}>{busy?'Adding…':'Add episode panels'}</button></form></div>}
           </section>
         )}
         {page === 'writerChapter' && managedStory && managedStory.storyType==='novel' && (
-          <section className="chapter-editor-page"><header className="chapter-editor-header"><button className="outline-btn" onClick={()=>navigate('writerManage')}><ArrowLeft size={19}/></button><strong>{chapterText.trim().split(/\\s+/).filter(Boolean).length.toLocaleString()} Words</strong><button className="gold-btn" onClick={()=>setChapterPreview(true)}>Next</button></header>{chapterPreview ? <div className="chapter-editor-preview"><h1>{chapterTitle}</h1><p>{chapterText}</p>{chapterThoughts&&<aside><b>Author's Thoughts</b><p>{chapterThoughts}</p></aside>}<button className="outline-btn" onClick={()=>setChapterPreview(false)}>Back to edit</button><button className="gold-btn" disabled={busy} onClick={()=>saveChapter('draft')}>Save Draft</button><button className="gold-btn" disabled={busy} onClick={()=>saveChapter('published')}>Publish chapter</button></div> : <div className="chapter-editor-sheet"><input className="chapter-title-input" value={chapterTitle} onChange={e=>setChapterTitle(e.target.value)} placeholder="Chapter title"/><textarea className="chapter-writing-area" value={chapterText} onChange={e=>setChapterText(e.target.value)} placeholder="Start writing your chapter..."/><details className="author-thoughts-box"><summary><span>✎</span> Add Author's Thoughts　›</summary><textarea value={chapterThoughts} onChange={e=>setChapterThoughts(e.target.value)} placeholder="Share a note with your readers..." rows={4}/></details><div className="chapter-editor-bottom"><button className="outline-btn" onClick={()=>saveChapter('draft')} disabled={busy}>Save draft</button><button className="gold-btn" onClick={()=>saveChapter('published')} disabled={busy||!chapterText.trim()}>Publish Now</button><span>{chapterText.length.toLocaleString()} characters</span></div><div className="chapter-schedule-box"><label>Schedule chapter publication<input type="datetime-local" value={chapterScheduleAt} min={new Date(Date.now()+5*60*1000).toISOString().slice(0,16)} onChange={event=>setChapterScheduleAt(event.target.value)}/></label><button className="gold-btn" onClick={()=>saveChapter('scheduled')} disabled={busy||!chapterScheduleAt}>Schedule chapter</button></div></div>}
+          <section className="chapter-editor-page"><header className="chapter-editor-header"><button className="outline-btn" onClick={()=>navigate('writerManage')}><ArrowLeft size={19}/></button><strong>{chapterText.trim().split(/\\s+/).filter(Boolean).length.toLocaleString()} Words</strong><span className="chapter-autosave-status">{chapterCloudStatus || (chapterEditingId && chapterOriginalStatus !== 'draft' ? 'Device autosave only · save changes manually' : chapterDraftSavedAt ? "Saved on this device" : "Autosaving…")}</span><button className="gold-btn" onClick={()=>setChapterPreview(true)}>Next</button></header>{chapterPreview ? <div className="chapter-editor-preview"><h1>{chapterTitle}</h1><p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{chapterText}</p>{chapterThoughts&&<aside><b>Author's Thoughts</b><p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{chapterThoughts}</p></aside>}<button className="outline-btn" onClick={()=>setChapterPreview(false)}>Back to edit</button><button className="gold-btn" disabled={busy} onClick={()=>saveChapter('draft')} >{chapterEditingId && chapterOriginalStatus !== 'draft' ? 'Move to Drafts' : 'Save Draft'}</button><button className="gold-btn" disabled={busy} onClick={()=>saveChapter('published')}>Publish chapter</button></div>  : <div className="chapter-editor-sheet">{chapterEditingId && chapterOriginalStatus !== 'draft' && <div className="notice-card"><ShieldCheck size={18}/><span>This chapter is currently {chapterOriginalStatus}. Your edits are saved on this device only until you choose an action below. “Move to Drafts” changes its status back to a draft.</span></div>}<input className="chapter-title-input" value={chapterTitle} onChange={e=>setChapterTitle(e.target.value)} placeholder="Chapter title" maxLength={120}/><div style={{textAlign:"right",fontSize:12,opacity:.7,marginTop:-8,marginBottom:10}}>{chapterTitle.length}/120 characters</div><textarea className="chapter-writing-area" value={chapterText} onChange={e=>setChapterText(e.target.value)} placeholder="Start writing your chapter..." maxLength={50000}/><details className="author-thoughts-box"><summary><span>✎</span> Add Author's Thoughts　›</summary><textarea value={chapterThoughts} onChange={e=>setChapterThoughts(e.target.value)} placeholder="Share a note with your readers..." rows={4} maxLength={5000}/><div style={{textAlign:"right",fontSize:12,opacity:.7}}>{chapterThoughts.length.toLocaleString()}/5,000 characters</div></details><div className="chapter-editor-bottom"><button className="outline-btn" onClick={()=>saveChapter('draft')} disabled={busy} >{chapterEditingId && chapterOriginalStatus !== 'draft' ? 'Move to Drafts' : 'Save draft'}</button><button className="gold-btn" onClick={()=>saveChapter('published')} disabled={busy||!chapterText.trim()}>Publish Now</button><span>{chapterText.length.toLocaleString()} characters</span></div><div className="chapter-schedule-box"><label>Schedule chapter publication<input type="datetime-local" value={chapterScheduleAt} min={new Date(Date.now()+5*60*1000).toISOString().slice(0,16)} max={new Date(Date.now()+365*24*60*60*1000).toISOString().slice(0,16)} onChange={event=>setChapterScheduleAt(event.target.value)}/></label><button className="gold-btn" onClick={()=>saveChapter('scheduled')} disabled={busy||!chapterScheduleAt}>Schedule chapter</button></div></div>}
         </section>
         )
         }{page === 'privileges' && (
@@ -1823,52 +2122,21 @@ export default function App() {
                 <span className="status-pill">Available to read</span>
               </div>
             </div>
-            <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,flexWrap:'wrap',padding:16,margin:'18px 0',background:'var(--card-bg, #202020)',border:'1px solid var(--border, #343434)',borderRadius:18}}>
-              <div style={{minWidth:190,flex:1}}><b>Listen from Chapter 1</b><p style={{fontSize:12,color:'var(--muted, #999)',margin:'5px 0 8px'}}>Choose a reader before playback. Your choice is remembered on this device.</p><label style={{display:'block',fontSize:12,fontWeight:600,marginBottom:5}}>Narrator voice</label><select value={audioVoice} disabled={audioPlaying || audioLoading} onChange={event => {setAudioVoice(event.target.value);localStorage.setItem('pn-audio-voice',event.target.value);}} style={{width:'100%',maxWidth:300,padding:'10px 12px',borderRadius:10,border:'1px solid var(--border, #555)',background:'var(--card-bg, #202020)',color:'inherit'}}><option value="en-US-ChristopherNeural">Strong &amp; Bold Male</option><option value="en-US-GuyNeural">Calm Male</option><option value="en-US-AriaNeural">Warm &amp; Expressive Female</option><option value="en-US-JennyNeural">Soft Female</option></select></div>
-              <div style={{display:'flex',gap:8}}>
-                {audioLoading && <button className="gold-btn" disabled>Preparing audio…</button>}
-                {!audioPlaying && !audioPaused && !audioLoading && <button className="gold-btn" onClick={playNarration}><Volume2 size={17}/> Listen</button>}
-                {audioPlaying && <button className="outline-btn" onClick={pauseNarration}><Pause size={17}/> Pause</button>}
-                {audioPaused && <button className="gold-btn" onClick={playNarration}><Volume2 size={17}/> Resume</button>}
-                {(audioPlaying || audioPaused) && <button className="outline-btn" onClick={stopNarration}><Square size={15}/> Stop</button>}
-              </div>
-            </div>
             <div className="detail-actions">
               <button className="outline-btn" onClick={completeReadingChallenge} disabled={challengeBusy}>{challengeBusy ? 'Saving…' : 'Mark as read ✓'}</button>
-              <button
-                className="gold-btn"
-                onClick={() =>
-                  notify(
-                    'Chapter reader will open when the creator adds chapters.'
-                  )
-                }
-              >
-                Read comic <BookOpen size={16} />
+              <button className="gold-btn" onClick={() => navigate('chapters')}>
+                {selected.storyType === 'novel' ? 'View chapters' : 'Read comic'} <BookOpen size={16} />
               </button>
               <button className="outline-btn" disabled={saved.includes(selected.id)} onClick={()=>addToLibrary(selected)}>{saved.includes(selected.id)?'In Library':<>Add to Library <Heart size={16}/></>}</button>
               <button className="outline-btn" onClick={async()=>{if(!user){signIn();return;}try{const result=await api.get('/api/reading-lists');setReadingLists(result.data.items||[]);setAddingToList('choose');}catch(error){notify(error instanceof Error?error.message:'Could not load your lists.');}}}>Add to reading list</button>
-              <button className={downloadedIds.includes(selected.id)?'downloaded-btn':'gold-btn'} disabled={downloadingId===selected.id||downloadedIds.includes(selected.id)} onClick={()=>downloadStory(selected)}>{downloadingId===selected.id?'Downloading…':downloadedIds.includes(selected.id)?<><Check size={16}/> Downloaded</>:<><Download size={16}/> Download</>}</button>
+              <button className="gold-btn" disabled={downloadingId===selected.id} onClick={()=>downloadStory(selected)}>{downloadingId===selected.id?'Saving images…':offlineStories.some(item=>item.comic.id===selected.id&&item.content.panels.every(panel=>Boolean(panel.blob))&&(!item.comic.cover||Boolean(item.coverBlob)))?<><Check size={16}/> Downloaded</>:<><Download size={16}/> {downloadedIds.includes(selected.id)?'Update offline copy':'Download'}</>}</button>
             </div>
             {addingToList==='choose'&&<div className="form-card"><h3>Add this story to a list</h3>{readingLists.map(list=><button className="outline-btn" key={list.id} onClick={async()=>{try{await api.post('/api/reading-lists/'+encodeURIComponent(list.id)+'/items',{comicId:selected.id});setAddingToList('');notify('Story added to '+list.title+'.');}catch(error){notify(error instanceof Error?error.message:'Could not add story to that list.');}}}>{list.title}</button>)}{!readingLists.length&&<p className="muted">Create your first reading list in Profile.</p>}<button className="outline-btn" onClick={()=>setAddingToList('')}>Close</button></div>}
-            <div className="section-title">
-              <h2>{(selected.storyType || 'comic') === 'novel' ? 'Chapters' : 'Comic panels'}</h2>
+            <div className="story-content-summary">
+              <b>{selected.storyType === 'novel' ? storyContent.chapters.filter(ch => !ch.status || ch.status === 'published').length + ' chapters available' : episodeGroups.length + ' episodes available'}</b>
+              <span>Choose a chapter or episode to open the dedicated reading screen.</span>
+              <button className="gold-btn" onClick={() => navigate('chapters')}>Open chapter list <BookOpen size={16}/></button>
             </div>
-            {(selected.storyType || 'comic') === 'novel' ? (
-              storyContent.chapters.length ? storyContent.chapters.map(chapter => (
-                <article className="chapter-reader" key={chapter.id}>
-                  <h3>{chapter.chapterNumber}. {chapter.title}</h3>
-                  <ChapterDiscussion comicId={selected.id} chapterNumber={chapter.chapterNumber || 1} content={chapter.content} user={user} onSignIn={signIn} onBookmark={async (paragraphIndex,anchorText) => {
-                    if (!user) { notify('Sign in to bookmark a paragraph.'); return; }
-                    try { await api.post('/api/bookmarks',{comicId:selected.id,chapterNumber:chapter.chapterNumber || 1,paragraphIndex,anchorText}); notify('Paragraph bookmarked.'); }
-                    catch(error) { notify(error instanceof Error ? error.message : 'Could not save bookmark.'); }
-                  }} onProgress={paragraphIndex => {
-                    if (user) api.post('/api/reading/progress',{comicId:selected.id,chapterNumber:chapter.chapterNumber || 1,paragraphIndex}).catch(()=>{});
-                  }} />
-                </article>
-              )) : <Empty title="Chapters are being prepared" text="The creator's approved novella chapters will appear here." />
-            ) : (
-              episodeGroups.length ? <div className="comic-episodes">{episodeGroups.map((episode,index) => <section className="comic-episode" id={`comic-episode-${episode.episodeNumber}`} key={episode.episodeNumber}><div className="episode-heading"><span className="eyebrow">EPISODE {episode.episodeNumber}</span><b>{episode.panels.length} panels</b></div><div className="comic-panel-reader">{episode.panels.map(panel => <img key={panel.id} src={panel.url} alt={`Episode ${episode.episodeNumber}, panel ${panel.episodePanelNumber || panel.panelNumber}`} loading="lazy" onClick={() => { if (user) api.post('/api/reading/progress',{comicId:selected.id,panelNumber:panel.panelNumber}).catch(()=>{}); }} />)}</div>{index < episodeGroups.length - 1 && <button className="gold-btn next-episode-btn" onClick={() => document.getElementById(`comic-episode-${episodeGroups[index+1].episodeNumber}`)?.scrollIntoView({behavior:'smooth',block:'start'})}>Next episode <ArrowLeft className="flip" size={16}/></button>}</section>)}</div> : <Empty title="Comic panels are being prepared" text="The creator's approved comic panels will appear here." />
-            )}
             <StoryReviews comicId={selected.id} user={user} onSignIn={signIn} />
             <div className="creator-box">
               <Users />
@@ -1886,10 +2154,76 @@ export default function App() {
           </section>
         )}
 
+        {page === 'chapters' && selected && (
+          <section className="chapter-list-page">
+            <BackButton onClick={() => navigate('comic')} />
+            <div className="chapter-list-story">
+              {selected.cover ? <img src={selected.cover} alt={selected.title}/> : <div className="chapter-list-cover"><BookOpen/></div>}
+              <div><span className="eyebrow">{selected.storyType === 'novel' ? 'NOVEL' : 'COMIC'}</span><h1>{selected.title}</h1><p>By {selected.authorName}</p><small>{selected.storyType === 'novel' ? storyContent.chapters.filter(ch => !ch.status || ch.status === 'published').length + ' chapters' : episodeGroups.length + ' episodes'}</small></div>
+            </div>
+            <div className="section-title"><h2>{selected.storyType === 'novel' ? 'Choose a chapter' : 'Choose an episode'}</h2></div>
+            {selected.storyType === 'novel' ? (
+              storyContent.chapters.filter(ch => !ch.status || ch.status === 'published').sort((x,y)=>(x.chapterNumber||0)-(y.chapterNumber||0)).map((chapter,index) => (
+                <button className="chapter-list-row" key={chapter.id} onClick={() => openChapter(chapter)}>
+                  <span><b>Chapter {chapter.chapterNumber || index+1}</b><strong>{chapter.title}</strong></span><span className="chapter-access">Read <span>›</span></span>
+                </button>
+              ))
+            ) : (
+              episodeGroups.map((episode,index) => (
+                <button className="chapter-list-row" key={episode.episodeNumber} onClick={() => openEpisode(episode.episodeNumber)}>
+                  <span><b>Episode {episode.episodeNumber}</b><strong>{episode.panels.length} panels</strong></span><span className="chapter-access">Read <span>›</span></span>
+                </button>
+              ))
+            )}
+            {selected.storyType === 'novel' && !storyContent.chapters.some(ch => !ch.status || ch.status === 'published') && <Empty title="Chapters are being prepared" text="Published chapters will appear here."/>}
+            {selected.storyType !== 'novel' && !episodeGroups.length && <Empty title="Episodes are being prepared" text="Published comic panels will appear here."/>}
+          </section>
+        )}
+
+        {page === 'reader' && selected && (
+          <section className={selected.storyType === 'novel' ? 'novel-reader-page' : 'comic-reader-page'}>
+            <BackButton onClick={() => navigate('chapters')} />
+            {selected.storyType === 'novel' ? (
+              selectedChapter ? <>
+                <div className="reader-chapter-heading"><span className="eyebrow">{selected.title}</span><h1>Chapter {selectedChapter.chapterNumber || 1}</h1><h2>{selectedChapter.title}</h2></div>
+                <div className="reader-audio-toolbar">
+                  <div><b>Audio reading</b><small>Listen to this chapter while you read or with your screen off.</small>
+                    <select value={audioVoice} disabled={audioPlaying || audioLoading} onChange={event => {setAudioVoice(event.target.value);localStorage.setItem('pn-audio-voice',event.target.value);}}>
+                      <option value="en-US-ChristopherNeural">Strong &amp; Bold Male</option><option value="en-US-GuyNeural">Calm Male</option><option value="en-US-AriaNeural">Warm &amp; Expressive Female</option><option value="en-US-JennyNeural">Soft Female</option>
+                    </select>
+                  </div>
+                  {audioLoading ? <button className="gold-btn" disabled>Preparing audio…</button> : audioPlaying ? <button className="outline-btn" onClick={pauseNarration}><Pause size={16}/> Pause</button> : audioPaused ? <button className="gold-btn" onClick={() => void playNarration(selectedChapter.chapterNumber)}><Volume2 size={16}/> Resume</button> : <button className="gold-btn" onClick={() => void playNarration(selectedChapter.chapterNumber)}><Volume2 size={16}/> Listen</button>}
+                  {(audioPlaying || audioPaused) && <button className="outline-btn" onClick={stopNarration}><Square size={15}/> Stop</button>}
+                </div>
+                <article className="chapter-reader"><ChapterDiscussion comicId={selected.id} chapterNumber={selectedChapter.chapterNumber || 1} content={selectedChapter.content} user={user} onSignIn={signIn} onBookmark={async (paragraphIndex,anchorText) => { if (!user) { notify('Sign in to bookmark a paragraph.'); return; } try { await api.post('/api/bookmarks',{comicId:selected.id,chapterNumber:selectedChapter.chapterNumber || 1,paragraphIndex,anchorText}); notify('Paragraph bookmarked.'); } catch(error) { notify(error instanceof Error ? error.message : 'Could not save bookmark.'); } }} onProgress={paragraphIndex => { if (user) api.post('/api/reading/progress',{comicId:selected.id,chapterNumber:selectedChapter.chapterNumber || 1,paragraphIndex}).catch(()=>{}); }} /></article>
+                <div className="reader-chapter-navigation">
+                  <span className="muted">Chapter {Math.max(1,storyContent.chapters.filter(ch=>!ch.status||ch.status==='published').sort((a,b)=>(a.chapterNumber||0)-(b.chapterNumber||0)).findIndex(ch=>ch.id===selectedChapter.id)+1)} of {storyContent.chapters.filter(ch=>!ch.status||ch.status==='published').length}</span>
+                  <div className="reader-episode-actions">
+                    {adjacentPublishedChapter(storyContent.chapters,selectedChapter.id,-1)&&<button className="outline-btn" onClick={()=>{const chapter=adjacentPublishedChapter(storyContent.chapters,selectedChapter.id,-1);if(chapter){stopNarration();setSelectedChapter(chapter);window.scrollTo({top:0,behavior:'smooth'});}}}>Previous chapter</button>}
+                    {adjacentPublishedChapter(storyContent.chapters,selectedChapter.id,1)&&<button className="gold-btn" onClick={()=>{const chapter=adjacentPublishedChapter(storyContent.chapters,selectedChapter.id,1);if(chapter){stopNarration();setSelectedChapter(chapter);window.scrollTo({top:0,behavior:'smooth'});}}}>Next chapter <ArrowLeft className="flip" size={16}/></button>}
+                  </div>
+                </div>
+              </> : <Empty title="Choose a chapter" text="Return to the chapter list and select a chapter to begin reading."/>
+            ) : (
+              <>
+                <div className="comic-auto-toolbar">
+                  <div><b>Comic auto-scroll</b><small>Scroll down automatically through the vertical panels.</small></div>
+                  <button className="gold-btn" onClick={() => setAutoScrollEnabled(value => !value)}>{autoScrollEnabled ? 'Pause scrolling' : 'Start auto-scroll'}</button>
+                  <label>Speed <select value={autoScrollSpeed} onChange={event => setAutoScrollSpeed(Number(event.target.value))}><option value={1}>Very slow</option><option value={2}>Slow</option><option value={3}>Normal</option><option value={4}>Fast</option><option value={5}>Very fast</option></select></label>
+                </div>
+                <div className="comic-reader-episode" ref={comicReaderRef}><span className="eyebrow">EPISODE {selectedEpisodeNumber}</span>{(episodeGroups.find(item=>item.episodeNumber===selectedEpisodeNumber)?.panels || []).map(panel=><img key={panel.id} src={panel.url} alt={'Episode '+selectedEpisodeNumber+', panel '+(panel.episodePanelNumber||panel.panelNumber)} loading="lazy" onClick={() => { if (user) api.post('/api/reading/progress',{comicId:selected.id,panelNumber:panel.panelNumber}).catch(()=>{}); }}/>)}</div>
+                <div className="reader-episode-actions">
+                  {episodeGroups.filter(item=>item.episodeNumber<selectedEpisodeNumber).slice(-1).map(item=><button className="outline-btn" key={item.episodeNumber} onClick={()=>{setSelectedEpisodeNumber(item.episodeNumber);setAutoScrollEnabled(false);window.scrollTo({top:0,behavior:'smooth'});}}>Previous episode</button>)}
+                  <span className="muted">Episode {Math.max(1,episodeGroups.findIndex(item=>item.episodeNumber===selectedEpisodeNumber)+1)} of {episodeGroups.length}</span>
+                  {episodeGroups.filter(item=>item.episodeNumber>selectedEpisodeNumber).slice(0,1).map(item=><button className="gold-btn" key={item.episodeNumber} onClick={()=>{setSelectedEpisodeNumber(item.episodeNumber);setAutoScrollEnabled(false);window.scrollTo({top:0,behavior:'smooth'});}}>Next episode <ArrowLeft className="flip" size={16}/></button>)}
+                </div>
+              </>
+            )}
+          </section>        )}
+
         {page === 'creator' && creator && (
           <section>
-            <BackButton onClick={() => navigate('explore')} />
-            <PageHeading
+            <BackButton onClick={() => navigate('explore')} />            <PageHeading
               eyebrow="CREATOR PROFILE"
               title={creator.displayName}
               subtitle={'@' + creator.handle}
@@ -1901,11 +2235,9 @@ export default function App() {
             <button className="gold-btn" onClick={() => follow(creator.userId)}>
               {user?.userId === creator.userId
                 ? 'Your profile'
-                : 'Follow producer'}{' '}
-              <Users size={16} />
+                : 'Follow producer'}{' '}              <Users size={16} />
             </button>
-            <div className="section-title">
-              <h2>Published comics</h2>
+            <div className="section-title">              <h2>Published comics</h2>
             </div>
             <div className="comic-grid">
               {comics
@@ -1923,13 +2255,10 @@ export default function App() {
             </div>
           </section>
         )}
-
         {page === 'admin' && (
-          <section>
-            <BackButton onClick={() => navigate('profile')} />
+          <section>            <BackButton onClick={() => navigate('profile')} />
             <PageHeading
-              eyebrow="PRIVATE OWNER AREA"
-              title="Admin Dashboard"
+              eyebrow="PRIVATE OWNER AREA"              title="Admin Dashboard"
               subtitle="Owner-only moderation and platform controls."
             />
             {!isOwner ? (
@@ -2066,9 +2395,31 @@ export default function App() {
         />
       </nav>}
 
+      {agreementKind && user && agreementLoaded && !nameRequired && (<div className="modal-backdrop rights-backdrop"><div className="modal-card rights-card" role="dialog" aria-modal="true" aria-labelledby="rights-heading">
+        <div className="vip-crown"><ShieldCheck/></div>
+        <span className="eyebrow">{agreementKind==='reader'?'READER GUIDELINES':'CREATOR GUIDELINES'}</span>
+        <h2 id="rights-heading">{agreementKind==='reader'?'Reader Rights & Responsibilities':'Author Rights & Responsibilities'}</h2>
+        {agreementKind==='reader' ? <><p>Before continuing, please review the basic rules for using Phantom Novels.</p><ul><li>Respect authors’ copyright and do not copy or redistribute stories without permission.</li><li>Follow community rules and treat other readers and creators respectfully.</li><li>Use reporting tools to flag content or behaviour that may break the rules.</li><li>Keep your account secure and review the privacy information when provided.</li><li>Access to paid or locked chapters follows the app’s displayed unlock rules.</li></ul></> : <><p>These guidelines apply when you create and submit stories on Phantom Novels.</p><ul><li>Submit work you own or have permission to publish; do not plagiarise or infringe copyright.</li><li>Keep story descriptions, tags and content warnings accurate.</li><li>Follow platform rules and audience-suitability requirements.</li><li>Contract, chapter-lock, payment and revenue terms must be shown and accepted separately before they apply.</li><li>You may report problems or appeal a publishing decision through the platform.</li></ul></>}
+        <small>Agreement version 1.0 · Acceptance is saved to your account with the date and time.</small>
+        <button className="gold-btn" disabled={agreementBusy} onClick={async()=>{setAgreementBusy(true);try{await api.post('/api/agreements/accept',{agreementType:agreementKind,version:'1.0'});if(agreementKind==='reader'){setReaderAgreementAccepted(true);localStorage.removeItem('pn-reader-rights-deferred');setAgreementKind(null);}else{setAuthorAgreementAccepted(true);setAgreementKind(null);setPage('writer');window.scrollTo({top:0,behavior:'smooth'});}}catch(error){notify(error instanceof Error?error.message:'Agreement could not be saved.');}finally{setAgreementBusy(false);}}}>{agreementBusy?'Saving…':'Agree and continue'}</button>
+        <button className="outline-btn" disabled={agreementBusy} onClick={()=>{if(agreementKind==='reader')localStorage.setItem('pn-reader-rights-deferred',user.userId);setAgreementKind(null);}}>{agreementKind==='reader'?'Read later':'Cancel'}</button>
+      </div></div>)}
       {nameRequired && user && (<div className="modal-backdrop name-gate"><div className="modal-card preference-gate">{preferenceStep ? <><div className="preference-brand"><div className="vip-crown"><Crown/></div><span>PHANTOM <b>NOVELS</b></span><small>Read · Write · Earn</small></div><h2>Choose Your Preferences</h2><p>Help us personalize your reading experience.</p><div className="preference-section"><h3>Gender Preference</h3><small>Select the gender you prefer in the stories you read.</small><div className="gender-options">{genderOptions.map(option=><button type="button" key={option} className={genderPreference===option?'selected':''} onClick={()=>setGenderPreference(option)} aria-pressed={genderPreference===option}>{option}</button>)}</div></div><div className="preference-section"><h3>Genre Preference</h3><small>Select the genres you enjoy · multiple choice</small><div className="genre-options">{genres.map(genre=><button type="button" key={genre} className={genrePreferences.includes(genre)?'selected':''} onClick={()=>setGenrePreferences(current=>current.includes(genre)?current.filter(item=>item!==genre):[...current,genre])} aria-pressed={genrePreferences.includes(genre)}>{genrePreferences.includes(genre)&&<Check size={14}/>} {genre}</button>)}</div></div><button className="gold-btn" onClick={()=>{if(!genderPreference||genrePreferences.length===0){notify('Choose a gender preference and at least one genre.');return;}setPreferenceStep(false);}}>Continue <ArrowLeft className="continue-arrow" size={17}/></button><small className="preference-footnote">You can change these later in your profile settings.</small></> : <><div className="vip-crown"><UserRound/></div><h2>Choose your Phantom name</h2><p>This name appears on your profile and stories. Each name can belong to only one account.</p><label>Display name<input value={nameInput} onChange={e=>setNameInput(e.target.value)} maxLength={24} placeholder="Choose a unique name" autoComplete="nickname"/></label><button className="gold-btn" onClick={claimDisplayName} disabled={busy}>{busy?'Saving…':'Reserve my name'}</button><button className="outline-btn" onClick={()=>setPreferenceStep(true)}>Back to preferences</button></>}</div></div>)}
       {editProfileOpen && (<div className="modal-backdrop" onClick={()=>setEditProfileOpen(false)}><div className="modal-card profile-edit-modal" onClick={e=>e.stopPropagation()}><button className="close-btn" onClick={()=>setEditProfileOpen(false)}><X/></button><h2>Edit profile</h2><div className={`profile-avatar edit-avatar frame-${avatarFrame}`}>{avatarPreview ? <img src={avatarPreview} alt="Profile preview"/> : (editName || 'P').slice(0,1).toUpperCase()}</div><label>Profile picture<input type="file" accept="image/*" onChange={e=>chooseAvatar(e.target.files?.[0])}/><small>JPG, PNG or WebP · up to 2 MB</small></label><label>Display name<input value={editName} onChange={e=>setEditName(e.target.value)} maxLength={24}/><small>Your name must be unique across Phantom Novels.</small></label><label>Avatar frame<select value={avatarFrame} onChange={e=>setAvatarFrame(e.target.value)}><option value="gold">Gold frame</option><option value="violet">Violet frame</option><option value="rose">Rose frame</option><option value="plain">No frame</option></select></label><button className="gold-btn" onClick={saveProfile} disabled={busy}>{busy?'Saving…':'Save profile'}</button></div></div>)}
       {pinGateOpen && (<div className="modal-backdrop" onClick={() => setPinGateOpen(false)}><div className="modal-card" onClick={e => e.stopPropagation()}><div className="vip-crown"><ShieldCheck/></div><h2>{pinSetupMode ? 'Create your Admin PIN' : 'Enter Admin PIN'}</h2><p>{pinSetupMode ? 'Set a private 6–12 digit PIN. This will be required each time you open the Admin Dashboard.' : 'Enter your private PIN to unlock the Admin Dashboard on this phone.'}</p><input className="pin-entry" type="password" inputMode="numeric" autoComplete="off" maxLength={12} value={pinInput} onChange={e => setPinInput(e.target.value.replace(/\D/g,'').slice(0,12))} placeholder="6–12 digit PIN"/><button className="gold-btn" onClick={submitAdminPin}>{pinSetupMode ? 'Set PIN and continue' : 'Unlock dashboard'}</button><button className="outline-btn" onClick={() => setPinGateOpen(false)}>Cancel</button></div></div>)}
+      {breakReminderOpen && (
+        <div className="modal-backdrop" role="presentation">
+          <section className="modal-card break-reminder-card" role="dialog" aria-modal="true" aria-labelledby="break-reminder-title">
+            <div className="vip-crown"><Clock3/></div>
+            <span className="eyebrow">A LITTLE WELLNESS REMINDER</span>
+            <h2 id="break-reminder-title">Take a little break</h2>
+            <p>You've been using Phantom Novels for one hour and thirty minutes. Take a moment to rest your eyes and stretch.</p>
+            <button className="gold-btn" onClick={()=>{setBreakReminderOpen(false);activeUseSecondsRef.current=0;}}>I'll take a break</button>
+            <button className="outline-btn" onClick={()=>{setBreakReminderOpen(false);activeUseSecondsRef.current=0;}}>Dismiss and continue</button>
+            <small>This reminder never interrupts audio narration. Time is counted only while the app is visible.</small>
+          </section>
+        </div>
+      )}
       {subscriptionPromptOpen && user && !isOwner && (
         <div className="modal-backdrop" onClick={() => setSubscriptionPromptOpen(false)}>
           <div className="modal-card" onClick={event => event.stopPropagation()}>
@@ -2149,33 +2500,56 @@ function ComicCard({
     </article>
   );
 }
+function adjacentPublishedChapter(chapters:StoryContent['chapters'],currentId:string,direction:-1|1) {
+  const ordered=chapters.filter(ch=>!ch.status||ch.status==='published').sort((a,b)=>(a.chapterNumber||0)-(b.chapterNumber||0));
+  const index=ordered.findIndex(ch=>ch.id===currentId);
+  if(index<0)return null;
+  return ordered[index+direction]||null;
+}
+
 function ChapterDiscussion({comicId,chapterNumber,content,user,onSignIn,onBookmark,onProgress}:{comicId:string;chapterNumber:number;content:string;user:User|null;onSignIn:()=>void;onBookmark:(index:number,text:string)=>void;onProgress:(index:number)=>void}) {
   const [comments,setComments]=useState<any[]>([]);
   const [drafts,setDrafts]=useState<Record<string,string>>({});
   const [replyingTo,setReplyingTo]=useState<Record<number,string>>({});
   const [open,setOpen]=useState<number[]>([]);
   const [busy,setBusy]=useState(false);
+  const [loading,setLoading]=useState(false);
+  const [discussionError,setDiscussionError]=useState('');
+  const refreshToken=useRef(0);
   const paragraphs=content.split(/\n\s*\n/).map(text=>text.trim()).filter(Boolean);
   async function refresh(){
-    try { const result=await api.get('/api/comics/'+encodeURIComponent(comicId)+'/comments'); setComments((result.data.items||[]).filter((item:any)=>item.chapterNumber===chapterNumber)); }
-    catch {}
+    const token=++refreshToken.current;
+    setLoading(true);
+    setDiscussionError('');
+    try {
+      const result=await api.get('/api/comics/'+encodeURIComponent(comicId)+'/comments');
+      if(token===refreshToken.current)setComments((result.data.items||[]).filter((item:any)=>item.chapterNumber===chapterNumber));
+    } catch(error) {
+      if(token===refreshToken.current)setDiscussionError(error instanceof Error?error.message:'Comments could not be loaded.');
+    } finally { if(token===refreshToken.current)setLoading(false); }
   }
-  useEffect(()=>{void refresh();},[comicId,chapterNumber]);
+  useEffect(()=>{void refresh();return()=>{refreshToken.current+=1;};},[comicId,chapterNumber]);
   async function post(index:number,parentId?:string){
     if(!user){onSignIn();return;}
     const draftKey = parentId || String(index);
     const body=(drafts[draftKey]||'').trim();
-    if(!body)return;
+    if(!body || busy)return;
     setBusy(true);
+    setDiscussionError('');
     try {
       await api.post('/api/comics/'+encodeURIComponent(comicId)+'/comments',{chapterNumber,paragraphIndex:index,anchorText:paragraphs[index],body,parentId});
       setDrafts(current=>({...current,[draftKey]:''}));
       setReplyingTo(current=>({...current,[index]:''}));
       await refresh();
-    } catch(error) { alert(error instanceof Error?error.message:'Comment could not be posted.'); }
+    } catch(error) { setDiscussionError(error instanceof Error?error.message:'Comment could not be posted.'); }
     finally { setBusy(false); }
   }
   return <div className="chapter-discussion">
+    <div className="discussion-status" aria-live="polite">
+      <span>{loading?'Loading comments…':comments.length+' comments in this chapter'}</span>
+      <button type="button" className="text-btn" onClick={()=>void refresh()} disabled={loading}>{loading?'Refreshing…':'Refresh comments'}</button>
+      {discussionError&&<p role="alert">{discussionError}</p>}
+    </div>
     {paragraphs.map((paragraph,index)=>{
       const thread=comments.filter(item=>item.paragraphIndex===index);
       const roots=thread.filter(item=>!item.parentId);
@@ -2189,7 +2563,7 @@ function ChapterDiscussion({comicId,chapterNumber,content,user,onSignIn,onBookma
         {isOpen&&<div className="paragraph-thread">
           <blockquote>{paragraph.length>180?paragraph.slice(0,180)+'…':paragraph}</blockquote>
           {roots.map(item=><div className="reader-comment" key={item.id}><b>{item.displayName}</b><p>{item.body}</p><small>{new Date(item.createdAt).toLocaleString()}</small>{thread.filter(reply=>reply.parentId===item.id).map(reply=><div className="reader-reply" key={reply.id}><b>{reply.displayName}</b><p>{reply.body}</p><small>{new Date(reply.createdAt).toLocaleString()}</small></div>)}{user&&<button className="reply-link" onClick={()=>setReplyingTo(current=>({...current,[index]:item.id}))}>Reply</button>}</div>)}
-          {user?<><textarea value={drafts[replyingTo[index]||String(index)]||''} onChange={event=>setDrafts(current=>({...current,[replyingTo[index]||String(index)]:event.target.value}))} maxLength={2000} placeholder={replyingTo[index]?'Write a reply…':'Add your comment…'}/><button className="gold-btn" disabled={busy||!(drafts[replyingTo[index]||String(index)]||'').trim()} onClick={()=>post(index,replyingTo[index]||undefined)}>{busy?'Posting…':replyingTo[index]?'Post reply':'Post comment'}</button>{replyingTo[index]&&<button className="text-btn" onClick={()=>setReplyingTo(current=>({...current,[index]:''}))}>Cancel reply</button>}</>:<button className="outline-btn" onClick={onSignIn}>Sign in to comment</button>}
+          {user?<><textarea value={drafts[replyingTo[index]||String(index)]||''} onChange={event=>setDrafts(current=>({...current,[replyingTo[index]||String(index)]:event.target.value}))} maxLength={2000} placeholder={replyingTo[index]?'Write a reply…':'Add your comment…'}/><small className="muted">{(drafts[replyingTo[index]||String(index)]||'').length}/2,000 characters</small><button className="gold-btn" disabled={busy||!(drafts[replyingTo[index]||String(index)]||'').trim()} onClick={()=>post(index,replyingTo[index]||undefined)}>{busy?'Posting…':replyingTo[index]?'Post reply':'Post comment'}</button>{replyingTo[index]&&<button className="text-btn" onClick={()=>setReplyingTo(current=>({...current,[index]:''}))}>Cancel reply</button>}</>:<button className="outline-btn" onClick={onSignIn}>Sign in to comment</button>}
         </div>}
       </div>;
     })}
@@ -2207,8 +2581,12 @@ function StoryReviews({comicId,user,onSignIn}:{comicId:string;user:User|null;onS
   useEffect(()=>{void refresh();},[comicId]);
   async function submit(){
     if(!user){onSignIn();return;}
+    if(busy)return;
+    const cleanBody=body.trim();
+    if(!cleanBody){alert('Write a short review before submitting.');return;}
+    if(cleanBody.length>1200){alert('Reviews must be 1,200 characters or fewer.');return;}
     setBusy(true);
-    try{await api.post('/api/comics/'+encodeURIComponent(comicId)+'/reviews',{rating,body});setBody('');await refresh();}
+    try{await api.post('/api/comics/'+encodeURIComponent(comicId)+'/reviews',{rating,body:cleanBody});setBody('');await refresh();}
     catch(error){alert(error instanceof Error?error.message:'Review could not be saved.');}
     finally{setBusy(false);}
   }
@@ -2216,7 +2594,7 @@ function StoryReviews({comicId,user,onSignIn}:{comicId:string;user:User|null;onS
     <h2>Reader ratings & reviews</h2>
     <p className="review-average">{count?average.toFixed(1)+' / 5 · '+count+' review(s)':'Be the first to review this story'}</p>
     {reviews.map(item=><article className="reader-review" key={item.id}><b>{item.displayName}</b><span>{'★'.repeat(item.rating)}{'☆'.repeat(5-item.rating)}</span><p>{item.body}</p></article>)}
-    <div className="review-compose"><b>Share your rating</b><div className="rating-picker">{[1,2,3,4,5].map(value=><button type="button" key={value} className={value<=rating?'chosen':''} onClick={()=>setRating(value)}>★</button>)}</div><textarea value={body} onChange={event=>setBody(event.target.value)} maxLength={1200} placeholder="What did you think of this story?"/><button className="gold-btn" onClick={submit} disabled={busy}>{busy?'Saving…':'Submit review'}</button></div>
+    <div className="review-compose"><b>Share your rating</b><div className="rating-picker">{[1,2,3,4,5].map(value=><button type="button" key={value} className={value<=rating?'chosen':''} onClick={()=>setRating(value)}>★</button>)}</div><textarea value={body} onChange={event=>setBody(event.target.value)} maxLength={1200} placeholder="What did you think of this story?"/><button className="gold-btn" onClick={submit} disabled={busy||!body.trim()}>{busy?'Saving…':'Submit review'}</button></div>
   </section>;
 }
 
