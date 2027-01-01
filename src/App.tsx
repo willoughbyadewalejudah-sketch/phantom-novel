@@ -130,7 +130,7 @@ export default function App() {
     localStorage.getItem('pn-theme') === 'light' ? 'light' : 'dark'
   );
   const [query, setQuery] = useState('');
-  const [libraryTab, setLibraryTab] = useState<'Saved' | 'Reading'>('Saved');
+  const [libraryTab, setLibraryTab] = useState<'Saved' | 'Reading' | 'Downloads' | 'Collections'>('Saved');
   const [saved, setSaved] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('pn-saved-stories')||'[]'); } catch { return []; } });
   const [downloadedIds, setDownloadedIds] = useState<string[]>([]);
   const [downloadingId, setDownloadingId] = useState('');
@@ -293,7 +293,7 @@ export default function App() {
     api.get('/api/my-stories/'+encodeURIComponent(managedStory.id)+'/analytics').then(result=>{if(active)setWriterAnalytics(result.data);}).catch(()=>{});
     return ()=>{active=false;};
   },[page,managedStory]);
-  useEffect(()=>{if(page!=='readingLists'||!user)return;let active=true;api.get('/api/reading-lists').then(result=>{if(active)setReadingLists(result.data.items||[]);}).catch(error=>{if(active)notify(error instanceof Error?error.message:'Reading lists could not be loaded.');});return()=>{active=false;};},[page,user]);
+  useEffect(()=>{if(!['readingLists','library'].includes(page)||!user)return;let active=true;api.get('/api/reading-lists').then(result=>{if(active)setReadingLists(result.data.items||[]);}).catch(error=>{if(active)notify(error instanceof Error?error.message:'Reading lists could not be loaded.');});return()=>{active=false;};},[page,user]);
   useEffect(() => {
     if (!['comic','chapters','reader'].includes(page) || !selected) return;
     let active = true;
@@ -1292,40 +1292,20 @@ export default function App() {
         )}
 
         {page === 'library' && (
-          <section>
-            <PageHeading
-              eyebrow="YOUR PERSONAL SHELF"
-              title="My Library"
-              subtitle="Keep track of novels and comics you save and read."
-            />
-            <div className="tabs">
-              <button
-                className={libraryTab === 'Saved' ? 'active' : ''}
-                onClick={() => setLibraryTab('Saved')}
-              >
-                Saved
-              </button>
-              <button
-                className={libraryTab === 'Reading' ? 'active' : ''}
-                onClick={() => setLibraryTab('Reading')}
-              >
-                In progress
-              </button>
+          <section className="advanced-library">
+            <PageHeading eyebrow="YOUR PERSONAL SHELF" title="My Library" subtitle="Your saved stories, reading progress, downloads and personal collections." />
+            <div className="library-overview">
+              <div><b>{saved.length}</b><span>Saved stories</span></div>
+              <div><b>{downloadedIds.length}</b><span>Offline downloads</span></div>
+              <div><b>{readingLists.length}</b><span>Collections</span></div>
             </div>
-            {libraryTab === 'Saved' && saved.length ? (
-              <div className="comic-grid">
-                {comics.filter(c=>saved.includes(c.id)).map(c=>(<div className="library-story-card" key={c.id}><ComicCard comic={c} onOpen={()=>openComic(c)} onCreator={()=>openCreator(c.authorId)}/><button className={downloadedIds.includes(c.id)?'downloaded-btn':'outline-btn'} disabled={downloadingId===c.id||downloadedIds.includes(c.id)} onClick={()=>downloadStory(c)}>{downloadingId===c.id?'Downloading…':downloadedIds.includes(c.id)?<><Check size={15}/> Downloaded</>:<><Download size={15}/> Download</>}</button></div>))}
-              </div>
-            ) : (
-              <Empty
-                title={
-                  libraryTab === 'Saved'
-                    ? 'Your shelf is empty'
-                    : 'Nothing in progress'
-                }
-                text="Save a published comic from its details page to find it here."
-              />
-            )}
+            <div className="tabs library-tabs">
+              {(['Saved','Reading','Downloads','Collections'] as const).map(tab=><button key={tab} className={libraryTab===tab?'active':''} onClick={()=>setLibraryTab(tab)}>{tab}</button>)}
+            </div>
+            {libraryTab==='Saved' && (saved.length ? <div className="comic-grid">{comics.filter(c=>saved.includes(c.id)).map(c=><div className="library-story-card" key={c.id}><ComicCard comic={c} onOpen={()=>openComic(c)} onCreator={()=>openCreator(c.authorId)}/><button className={downloadedIds.includes(c.id)?'downloaded-btn':'outline-btn'} disabled={downloadingId===c.id||downloadedIds.includes(c.id)} onClick={()=>downloadStory(c)}>{downloadingId===c.id?'Downloading…':downloadedIds.includes(c.id)?<><Check size={15}/> Downloaded</>:<><Download size={15}/> Download for offline</>}</button></div>)}</div> : <Empty title="Your shelf is empty" text="Save a published novel or comic from its story page and it will appear here." />)}
+            {libraryTab==='Reading' && (continueReading?.comic ? <button className="continue-reading-card library-continue-card" onClick={()=>openComic(continueReading.comic)}><span className="eyebrow">CONTINUE READING</span><b>{continueReading.comic.title}</b><small>{continueReading.progress?.chapterNumber?'Chapter '+continueReading.progress.chapterNumber:'Your last reading position'}</small><span className="continue-reading-action">Continue where you stopped →</span></button> : <Empty title="Nothing in progress yet" text="When you start reading a story, your latest reading position will appear here." />)}
+            {libraryTab==='Downloads' && (downloadedIds.length ? <div className="comic-grid">{comics.filter(c=>downloadedIds.includes(c.id)).map(c=><div className="library-story-card" key={c.id}><ComicCard comic={c} onOpen={()=>openComic(c)} onCreator={()=>openCreator(c.authorId)}/><span className="downloaded-btn"><Check size={15}/> Available offline</span></div>)}</div> : <Empty title="No offline downloads yet" text="Download a story from your saved shelf to read it without an internet connection." />)}
+            {libraryTab==='Collections' && (user ? <><div className="library-collection-header"><p>Organise your favourite stories into personal shelves.</p><button className="gold-btn" onClick={()=>navigate('readingLists')}>Manage collections <Plus size={15}/></button></div>{readingLists.length ? <div className="library-collections">{readingLists.map(list=><button className="library-collection-card" key={list.id} onClick={()=>navigate('readingLists')}><span className="collection-icon"><Library size={20}/></span><span><b>{list.title}</b><small>{(list.stories||[]).length} stories · Personal collection</small></span><span className="chevron">›</span></button>)}</div> : <Empty title="Create your first collection" text="Make collections for fantasy favourites, stories to read later, or any theme you like." />}</> : <SignInPanel onSignIn={signIn}/>)}
           </section>
         )}
 
