@@ -817,10 +817,11 @@ export default function App() {
     finally{setBusy(false);}
   }
   function openChapterEditor(chapter?:StoryContent['chapters'][number]) {
+    const draftKey = 'pn-chapter-draft:' + (user?.userId||'guest') + ':' + (managedStory?.id||'story') + ':' + (chapter?.id||'new');
+    let recovered = false;
+    try { const saved = JSON.parse(localStorage.getItem(draftKey)||'null'); if(saved && typeof saved.title==='string' && typeof saved.content==='string' && saved.updatedAt) { setChapterTitle(saved.title); setChapterText(saved.content); setChapterThoughts(typeof saved.authorThoughts==='string'?saved.authorThoughts:''); setChapterDraftSavedAt(saved.updatedAt); recovered=true; } } catch { /* Ignore unreadable recovery copy. */ }
     setChapterEditingId(chapter?.id || '');
-    setChapterTitle(chapter?.title || `Chapter ${storyContent.chapters.length + 1}`);
-    setChapterText(chapter?.content || '');
-    setChapterThoughts(chapter?.authorThoughts || '');
+    if(!recovered) { setChapterTitle(chapter?.title || `Chapter ${storyContent.chapters.length + 1}`); setChapterText(chapter?.content || ''); setChapterThoughts(chapter?.authorThoughts || ''); }
     setChapterScheduleAt(chapter?.status==='scheduled'?chapter.scheduleAt?.slice(0,16)||'':'');
     setChapterPreview(false);
     navigate('writerChapter');
@@ -831,6 +832,8 @@ export default function App() {
     setBusy(true);
     try {
       await api.post('/api/comics/'+encodeURIComponent(managedStory.id)+'/chapters',{chapterId:chapterEditingId||undefined,title:chapterTitle.trim(),content:chapterText,authorThoughts:chapterThoughts,status,scheduleAt:status==='scheduled'&&chapterScheduleAt?new Date(chapterScheduleAt).toISOString():undefined});
+      const draftKey = 'pn-chapter-draft:' + (user?.userId||'guest') + ':' + managedStory.id + ':' + (chapterEditingId||'new');
+      localStorage.removeItem(draftKey); setChapterDraftSavedAt('');
       const refreshed=await api.get('/api/comics/'+encodeURIComponent(managedStory.id)+'/content');
       setStoryContent(refreshed.data);setManageTab(status==='published'?'Published':status==='scheduled'?'Scheduled':'Drafts');setChapterPreview(false);
       notify(status==='published'?'Chapter published.':status==='scheduled'?'Chapter scheduled for publication.':'Chapter saved to Drafts.');navigate('writerManage');
