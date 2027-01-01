@@ -126,6 +126,7 @@ export default function App() {
   const [creator, setCreator] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [submissionProgress, setSubmissionProgress] = useState('');
   const [message, setMessage] = useState('');
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authEmail, setAuthEmail] = useState('');
@@ -697,8 +698,7 @@ export default function App() {
       setAdminAiStoryId(storyId);
       setAdminAiTitle(String(result.data.title || ''));
       setAdminAiOutline(outline);
-      setAdminAiCoverPrompt(String(result.data.coverPrompt || ''));      await runAdminAiChapters(storyId,outline,1);    } catch (error) {      setAdminAiProgress('Generation paused. Your saved progress can be continued below.');      notify(error instanceof Error ? error.message : 'The story could not be generated.');
-    } finally {
+      setAdminAiCoverPrompt(String(result.data.coverPrompt || ''));      await runAdminAiChapters(storyId,outline,1);    } catch (error) {      setAdminAiProgress('Generation paused. Your saved progress can be continued below.');      notify(error instanceof Error ? error.message : 'The story could not be generated.');    } finally {
       setAdminAiBusy(false);
     }
   }
@@ -785,6 +785,8 @@ export default function App() {
       return;
     }
     setBusy(true);
+    setSubmissionProgress('Creating your story…');
+    let createdStoryId = '';
     try {
       const created = await api.post('/api/comics', {
         title: cleanTitle,
@@ -801,8 +803,10 @@ export default function App() {
         contentWarnings,
       });
       const storyId = created.data.id;
+      createdStoryId = storyId;
       if (writerStoryType === 'comic') {
         for (let start = 0; start < writerPanels.length; start += 5) {
+          setSubmissionProgress('Preparing panels ' + (start + 1) + '–' + Math.min(start + 5, writerPanels.length) + ' of ' + writerPanels.length + '…');
           const batch = await Promise.all(writerPanels.slice(start,start+5).map((file,index) => new Promise<{panelNumber:number;data:string;contentType:string}>((resolve,reject) => {
             const reader = new FileReader();
             reader.onload = () => resolve({panelNumber:start+index+1,data:String(reader.result || '').split(',')[1] || '',contentType:file.type});
@@ -810,12 +814,16 @@ export default function App() {
             reader.readAsDataURL(file);
           })));
           await api.post('/api/comics/' + encodeURIComponent(storyId) + '/content', {storyType:'comic',panels:batch});
+          setSubmissionProgress('Uploaded ' + Math.min(start + 5, writerPanels.length) + ' of ' + writerPanels.length + ' panels.');
         }
       } else {
+        setSubmissionProgress('Uploading ' + writerChapters.length + ' novella chapters…');
         await api.post('/api/comics/' + encodeURIComponent(storyId) + '/content', {storyType:'novel',chapters:writerChapters});
       }
+      setSubmissionProgress('Finishing your submission…');
       setWriterTitle('');
       setScheduleAt('');
+      setSubmissionProgress('');
       setWriterSynopsis('');
       setWriterCoverData('');
       setWriterCoverPreview('');
@@ -829,7 +837,14 @@ export default function App() {
       navigate('writer');
     } catch (error) {
       const detail = error as {message?:string;response?:{data?:{error?:string;message?:string}}};
-      notify(detail.response?.data?.error || detail.response?.data?.message || detail.message || 'Story could not be submitted. Please check the required fields and try again.');
+      const message = detail.response?.data?.error || detail.response?.data?.message || detail.message || 'Story could not be submitted. Please check the required fields and try again.';
+      if (createdStoryId) {
+        setSubmissionProgress('Content upload needs attention for story ' + createdStoryId + '.');
+        notify('Your story record was created, but its content upload did not finish. Check My Stories before submitting it again. ' + message);
+      } else {
+        setSubmissionProgress('Submission did not complete. Your form is still here so you can try again.');
+        notify(message);
+      }
     } finally {
       setBusy(false);
     }
@@ -1397,8 +1412,7 @@ export default function App() {
                   Submit a novel or comic for review and manage it in Writer Studio.
                 </p>
               </div>              <button
-                className="gold-btn"
-                onClick={() => (user ? navigate('writer') : signIn())}
+                className="gold-btn"                onClick={() => (user ? navigate('writer') : signIn())}
               >
                 Be a writer <Plus size={17} />
               </button>
@@ -1609,7 +1623,7 @@ export default function App() {
                   {story.cover ? <img src={story.cover} alt="" /> : <div className="creator-book-placeholder"><BookOpen size={30}/></div>}
                   <span><b>{story.title}</b><small>{story.storyType==='novel'?'Novella':'Comic'} · {story.status}</small><small>{story.chapterCount||story.panelCount||0} {story.storyType==='novel'?'chapters':'panels'}</small></span>
                 </button>)}</div> : <Empty title="Your bookshelf is empty" text="Stories you create will appear here so you can manage them anytime."/>}
-                <div className="writer-invite"><div><span className="eyebrow">START SOMETHING NEW</span><h2>Create another story</h2><p>Start a completely separate comic or novella. Your existing books will remain saved.</p></div><button className="gold-btn" onClick={()=>{setWriterTitle('');setWriterSynopsis('');setWriterTags('');setWriterPanels([]);setWriterChapters([{title:'Chapter 1',content:''}]);setWriterCoverData('');setWriterCoverPreview('');navigate('writerCreate');}}>Create new story <Plus size={17}/></button></div>
+                <div className="writer-invite"><div><span className="eyebrow">START SOMETHING NEW</span><h2>Create another story</h2><p>Start a completely separate comic or novella. Your existing books will remain saved.</p></div><button className="gold-btn" onClick={()=>{setWriterTitle('');setWriterSynopsis('');setWriterTags('');setSubmissionProgress('');setWriterPanels([]);setWriterChapters([{title:'Chapter 1',content:''}]);setWriterCoverData('');setWriterCoverPreview('');navigate('writerCreate');}}>Create new story <Plus size={17}/></button></div>
               </>
             )}
           </section>
@@ -1665,6 +1679,7 @@ export default function App() {
                   <label>Synopsis<textarea value={writerSynopsis} onChange={e=>setWriterSynopsis(e.target.value)} rows={4} placeholder="Introduce the story…" required/><small className="muted">{writerSynopsis.length.toLocaleString()} characters</small></label>
                   <label>Optional scheduled publication time<input type="datetime-local" value={scheduleAt} min={new Date(Date.now()+5*60*1000).toISOString().slice(0,16)} max={new Date(Date.now()+365*24*60*60*1000).toISOString().slice(0,16)} onChange={e=>setScheduleAt(e.target.value)}/><small className="muted">Your story still needs owner approval.</small></label>
                   <button className="gold-btn" disabled={busy || writerGenre.length===0}>{busy?'Submitting…':'Submit for review'} <Upload size={16}/></button>
+                  {submissionProgress && <div className="notice-card" role="status"><ShieldCheck size={18}/><span>{submissionProgress}</span></div>}
                 </form>
                 <div className="notice-card"><ShieldCheck size={18}/><span>Submission status is visible to you. Your existing books remain on your bookshelf.</span></div>
               </>
@@ -2097,8 +2112,7 @@ export default function App() {
                 ? 'Your profile'
                 : 'Follow producer'}{' '}              <Users size={16} />
             </button>
-            <div className="section-title">
-              <h2>Published comics</h2>
+            <div className="section-title">              <h2>Published comics</h2>
             </div>
             <div className="comic-grid">
               {comics
