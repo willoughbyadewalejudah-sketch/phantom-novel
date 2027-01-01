@@ -118,6 +118,7 @@ export default function App() {
   const activeUseSecondsRef = useRef(0);
   const [audioVoice, setAudioVoice] = useState(() => localStorage.getItem('pn-audio-voice') || 'en-US-AriaNeural');
   const narrationAudioRef = useRef<HTMLAudioElement | null>(null);
+  const comicReaderRef = useRef<HTMLDivElement | null>(null);
   const narrationCancelledRef = useRef(false);
   const lastAudioSaveRef = useRef<Record<string,number>>({});
   const currentAudioChapterRef = useRef(1);
@@ -321,8 +322,11 @@ export default function App() {
     if (page !== 'reader' || selected?.storyType !== 'comic' || !autoScrollEnabled) return;
     const pixelsPerTick = [0.35, 0.65, 1, 1.5, 2.2][autoScrollSpeed - 1] || 0.65;
     const timer = window.setInterval(() => {
-      const atBottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 6;
-      if (atBottom) { setAutoScrollEnabled(false); return; }
+      const reader = comicReaderRef.current;
+      if (!reader) { setAutoScrollEnabled(false); return; }
+      const readerBottom = reader.getBoundingClientRect().bottom + window.scrollY;
+      const viewportBottom = window.scrollY + window.innerHeight;
+      if (viewportBottom >= readerBottom - 6) { setAutoScrollEnabled(false); return; }
       window.scrollBy({ top: pixelsPerTick * 8, left: 0, behavior: 'auto' });
     }, 80);
     return () => window.clearInterval(timer);
@@ -1934,7 +1938,7 @@ export default function App() {
                   <button className="gold-btn" onClick={() => setAutoScrollEnabled(value => !value)}>{autoScrollEnabled ? 'Pause scrolling' : 'Start auto-scroll'}</button>
                   <label>Speed <select value={autoScrollSpeed} onChange={event => setAutoScrollSpeed(Number(event.target.value))}><option value={1}>Very slow</option><option value={2}>Slow</option><option value={3}>Normal</option><option value={4}>Fast</option><option value={5}>Very fast</option></select></label>
                 </div>
-                <div className="comic-reader-episode"><span className="eyebrow">EPISODE {selectedEpisodeNumber}</span>{(episodeGroups.find(item=>item.episodeNumber===selectedEpisodeNumber)?.panels || []).map(panel=><img key={panel.id} src={panel.url} alt={'Episode '+selectedEpisodeNumber+', panel '+(panel.episodePanelNumber||panel.panelNumber)} loading="lazy" onClick={() => { if (user) api.post('/api/reading/progress',{comicId:selected.id,panelNumber:panel.panelNumber}).catch(()=>{}); }}/>)}</div>
+                <div className="comic-reader-episode" ref={comicReaderRef}><span className="eyebrow">EPISODE {selectedEpisodeNumber}</span>{(episodeGroups.find(item=>item.episodeNumber===selectedEpisodeNumber)?.panels || []).map(panel=><img key={panel.id} src={panel.url} alt={'Episode '+selectedEpisodeNumber+', panel '+(panel.episodePanelNumber||panel.panelNumber)} loading="lazy" onClick={() => { if (user) api.post('/api/reading/progress',{comicId:selected.id,panelNumber:panel.panelNumber}).catch(()=>{}); }}/>)}</div>
                 <div className="reader-episode-actions">{episodeGroups.filter(item=>item.episodeNumber>selectedEpisodeNumber).slice(0,1).map(item=><button className="gold-btn" key={item.episodeNumber} onClick={()=>{setSelectedEpisodeNumber(item.episodeNumber);setAutoScrollEnabled(false);window.scrollTo({top:0,behavior:'smooth'});}}>Next episode <ArrowLeft className="flip" size={16}/></button>)}</div>
               </>
             )}
