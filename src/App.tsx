@@ -1212,8 +1212,8 @@ export default function App() {
         navigate('comic');
         return;
       }
-      if (!navigator.onLine && downloadedIds.includes(comic.id)) {
-        notify('The offline copy could not be found on this device. Connect to the internet and download this story again.');
+      if (!navigator.onLine) {
+        notify('This story has no saved offline copy on this device. Connect to the internet, download it from the story page, then open it from Library → Downloads.');
         return;
       }
     } catch {
