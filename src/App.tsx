@@ -154,6 +154,7 @@ export default function App() {
   const [saved, setSaved] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('pn-saved-stories')||'[]'); } catch { return []; } });
   const [downloadedIds, setDownloadedIds] = useState<string[]>([]);
   const [offlineStories, setOfflineStories] = useState<OfflineStory[]>([]);
+  const [offlineCoverUrls, setOfflineCoverUrls] = useState<Record<string,string>>({});
   const [downloadingId, setDownloadingId] = useState('');
   const [downloadProgress, setDownloadProgress] = useState<{id:string;done:number;total:number}|null>(null);
   const [installPrompt, setInstallPrompt] = useState<any>(null);
@@ -282,6 +283,15 @@ export default function App() {
     }
     return [...groups.entries()].sort((a,b) => a[0] - b[0]).map(([episodeNumber, panels]) => ({episodeNumber, panels}));
   }, [storyContent.panels]);
+
+  useEffect(() => {
+    const urls:Record<string,string> = {};
+    for (const item of offlineStories) {
+      if (item.coverBlob) urls[item.comic.id] = URL.createObjectURL(item.coverBlob);
+    }
+    setOfflineCoverUrls(urls);
+    return () => Object.values(urls).forEach(url => URL.revokeObjectURL(url));
+  }, [offlineStories]);
 
   useEffect(() => {
     const off = notifications.onMessage(payload => notify(payload.notification?.title || 'You have a new Phantom Novels update.'));
@@ -1571,7 +1581,7 @@ export default function App() {
             </div>
             {libraryTab==='Saved' && (saved.length ? <div className="comic-grid">{comics.filter(c=>saved.includes(c.id)).map(c=><div className="library-story-card" key={c.id}><ComicCard comic={c} onOpen={()=>openComic(c)} onCreator={()=>openCreator(c.authorId)}/><button className="outline-btn" disabled={downloadingId===c.id} onClick={()=>downloadStory(c)}>{downloadingId===c.id?(downloadProgress?.id===c.id&&downloadProgress.total>0?'Saving images '+downloadProgress.done+'/'+downloadProgress.total+'…':'Preparing download…'):offlineStories.some(item=>item.comic.id===c.id&&item.content.panels.every(panel=>Boolean(panel.blob))&&(!item.comic.cover||Boolean(item.coverBlob)))?<><Check size={15}/> Downloaded</>:<><Download size={15}/> {downloadedIds.includes(c.id)?'Update offline copy':'Download for offline'}</>}</button><button className="outline-btn" onClick={()=>removeSavedStory(c.id)}>Remove from saved</button></div>)}{saved.filter(id=>!comics.some(c=>c.id===id)).map(id=><div className="library-story-card" key={id} style={{padding:16,border:'1px solid var(--line)',borderRadius:14,background:'var(--card)',display:'grid',gap:10}}><b>Saved story unavailable</b><small style={{color:'var(--muted)',lineHeight:1.5}}>This story is no longer in the current catalogue. If you downloaded it, find it in Downloads.</small><button className="outline-btn" onClick={()=>removeSavedStory(id)}>Remove from saved</button></div>)}</div> : <Empty title="Your shelf is empty" text="Save a published novel or comic from its story page and it will appear here." />)}
             {libraryTab==='Reading' && (continueReading?.comic ? <button className="continue-reading-card library-continue-card" onClick={()=>openComic(continueReading.comic)}><span className="eyebrow">CONTINUE READING</span><b>{continueReading.comic.title}</b><small>{continueReading.progress?.chapterNumber?'Chapter '+continueReading.progress.chapterNumber:'Your last reading position'}</small><span className="continue-reading-action">Continue where you stopped →</span></button> : <Empty title="Nothing in progress yet" text="When you start reading a story, your latest reading position will appear here." />)}
-            {libraryTab==='Downloads' && (offlineStories.length ? <div className="comic-grid">{offlineStories.map(item=><div className="library-story-card" key={item.comic.id}><ComicCard comic={item.comic} onOpen={()=>openComic(item.comic)} onCreator={()=>openCreator(item.comic.authorId)}/>{item.content.panels.every(panel=>Boolean(panel.blob))&&(!item.comic.cover||Boolean(item.coverBlob))?<span className="downloaded-btn"><Check size={15}/> Available offline</span>:<span className="notice-card">Needs an updated offline copy</span>}<small className="offline-saved-at">Saved {new Date(item.savedAt).toLocaleDateString()}</small><button className="outline-btn" onClick={()=>removeOfflineDownload(item.comic.id)}>Remove download</button></div>)}</div> : <Empty title="No offline downloads yet" text="Download a story from your saved shelf to read it without an internet connection." />)}
+            {libraryTab==='Downloads' && (offlineStories.length ? <div className="comic-grid">{offlineStories.map(item=><div className="library-story-card" key={item.comic.id}><ComicCard comic={{...item.comic,cover:offlineCoverUrls[item.comic.id]||item.comic.cover}} onOpen={()=>openComic(item.comic)} onCreator={()=>openCreator(item.comic.authorId)}/>{item.content.panels.every(panel=>Boolean(panel.blob))&&(!item.comic.cover||Boolean(item.coverBlob))?<span className="downloaded-btn"><Check size={15}/> Available offline</span>:<span className="notice-card">Needs an updated offline copy</span>}<small className="offline-saved-at">Saved {new Date(item.savedAt).toLocaleDateString()}</small><button className="outline-btn" onClick={()=>removeOfflineDownload(item.comic.id)}>Remove download</button></div>)}</div> : <Empty title="No offline downloads yet" text="Download a story from your saved shelf to read it without an internet connection." />)}
             {libraryTab==='Collections' && (user ? <><div className="library-collection-header"><p>Organise your favourite stories into personal shelves.</p><button className="gold-btn" onClick={()=>navigate('readingLists')}>Manage collections <Plus size={15}/></button></div>{readingLists.length ? <div className="library-collections">{readingLists.map(list=><button className="library-collection-card" key={list.id} onClick={()=>navigate('readingLists')}><span className="collection-icon"><Library size={20}/></span><span><b>{list.title}</b><small>{(list.stories||[]).length} stories · Personal collection</small></span><span className="chevron">›</span></button>)}</div> : <Empty title="Create your first collection" text="Make collections for fantasy favourites, stories to read later, or any theme you like." />}</> : <SignInPanel onSignIn={signIn}/>)}
           </section>
         )}
