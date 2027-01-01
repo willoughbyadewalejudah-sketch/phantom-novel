@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://frjyuajxxhxhpcgmuokd.supabase.co/functions/v1/phantom-api/api/:path*"
+    }
+  ]
+}
