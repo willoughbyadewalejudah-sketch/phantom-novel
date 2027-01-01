@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { supabase } from './platform';
+import './payment-setup.css';
 
 const API = (import.meta.env.VITE_PHANTOM_API_URL as string) || ((import.meta.env.VITE_SUPABASE_URL as string) + '/functions/v1/phantom-api');
 const PUBLIC_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string;
