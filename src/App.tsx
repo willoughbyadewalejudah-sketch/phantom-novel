@@ -781,9 +781,9 @@ export default function App() {
   async function claimDisplayName() {
     const displayName = nameInput.trim();
     if (displayName.length < 3 || displayName.length > 24) { notify('Choose a name between 3 and 24 characters.'); return; }
-    setBusy(true);
     if (!genderPreference) { notify('Choose a gender preference to continue.'); return; }
     if (genrePreferences.length === 0) { notify('Choose at least one genre you enjoy.'); return; }
+    setBusy(true);
     try { const result = await api.post('/api/profile/claim-name', { displayName, genderPreference, genrePreferences }); setProfile(result.data.profile); setRewards(result.data.rewards); setNameRequired(false); setPreferenceStep(false); setRecommendedSelection(''); setPage('recommended'); notify('Your Phantom profile is ready. Here are stories picked for your genres.'); }
     catch (error) { notify(error instanceof Error ? error.message : 'That name could not be reserved. Try another.'); }
     finally { setBusy(false); }
