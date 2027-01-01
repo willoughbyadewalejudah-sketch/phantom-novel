@@ -1634,7 +1634,7 @@ export default function App() {
                     <div className="writer-content-upload">
                       <div className="section-title"><h3>Novella chapters</h3><button type="button" className="outline-btn" onClick={()=>setWriterChapters(items=>[...items,{title:'Chapter '+(items.length+1),content:''}])}><Plus size={15}/> Add chapter</button></div>
                       {writerChapters.map((chapter,index)=><div className="chapter-editor" key={index}>
-                        <label>Chapter {index+1} title<input value={chapter.title} onChange={e=>setWriterChapters(items=>items.map((item,i)=>i===index?{...item,title:e.target.value}:item))} required/></label>
+                        <label>Chapter {index+1} title<input value={chapter.title} onChange={e=>setWriterChapters(items=>items.map((item,i)=>i===index?{...item,title:e.target.value}:item))} required maxLength={120}/><small className="muted">{chapter.title.length}/120 characters</small></label>
                         <label>Chapter text<textarea value={chapter.content} onChange={e=>setWriterChapters(items=>items.map((item,i)=>i===index?{...item,content:e.target.value}:item))} rows={7} required/><small className="muted">{chapter.content.length.toLocaleString()} characters</small></label>
                         {writerChapters.length>1&&<button type="button" className="outline-btn" onClick={()=>setWriterChapters(items=>items.filter((_item,i)=>i!==index))}>Remove chapter</button>}
                       </div>)}
