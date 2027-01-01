@@ -47,7 +47,7 @@ type Profile = {
 type Rewards = { coins:number; votes:number; chapterVouchers:number; welcomeExpiresAt:string; dailyClaimAt?:string|null };
 type Comic = { id: string; title: string; synopsis: string; authorId: string; authorName: string; status: string; createdAt: string; cover?: string; genre?: string; genres?: string[]; tags?: string[]; contentWarnings?: string[]; storyType?: 'comic' | 'novel'; panelCount?: number; chapterCount?: number; };
 type WriterChapter = { title: string; content: string; authorThoughts?: string };
-type StoryContent = { cover?: string; panels: { id: string; panelNumber: number; episodeNumber?: number; episodePanelNumber?: number; url: string }[]; chapters: { id: string; chapterNumber?: number; title: string; content: string; authorThoughts?: string; status?: string; scheduleAt?: string }[] };
+type StoryContent = { cover?: string; panels: { id: string; panelNumber: number; episodeNumber?: number; episodePanelNumber?: number; url: string; blob?: Blob }[]; chapters: { id: string; chapterNumber?: number; title: string; content: string; authorThoughts?: string; status?: string; scheduleAt?: string }[] };
 type Page =
   | 'home'
   | 'explore'
