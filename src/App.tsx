@@ -226,6 +226,7 @@ export default function App() {
   const [chapterListSearch, setChapterListSearch] = useState('');
   const [chapterListSort, setChapterListSort] = useState<'newest'|'oldest'|'title'>('newest');
   const [chapterEditingId, setChapterEditingId] = useState('');
+  const [chapterOriginalStatus, setChapterOriginalStatus] = useState('draft');
   const [chapterTitle, setChapterTitle] = useState('');
   const [chapterText, setChapterText] = useState('');
   const [chapterThoughts, setChapterThoughts] = useState('');
@@ -829,6 +830,7 @@ export default function App() {
     let recovered = false;
     try { const saved = JSON.parse(localStorage.getItem(draftKey)||'null'); if(saved && typeof saved.title==='string' && typeof saved.content==='string' && saved.updatedAt) { setChapterTitle(saved.title); setChapterText(saved.content); setChapterThoughts(typeof saved.authorThoughts==='string'?saved.authorThoughts:''); setChapterDraftSavedAt(saved.updatedAt); recovered=true; } } catch { /* Ignore unreadable recovery copy. */ }
     setChapterEditingId(chapter?.id || '');
+    setChapterOriginalStatus(chapter?.status || 'draft');
     if(!recovered) { setChapterTitle(chapter?.title || `Chapter ${storyContent.chapters.length + 1}`); setChapterText(chapter?.content || ''); setChapterThoughts(chapter?.authorThoughts || ''); }
     setChapterScheduleAt(chapter?.status==='scheduled'?chapter.scheduleAt?.slice(0,16)||'':'');
     setChapterPreview(false);
@@ -1066,6 +1068,8 @@ export default function App() {
 
   useEffect(() => {
     if (page !== 'writerChapter' || !managedStory || !user || !chapterTitle.trim() || !chapterText.trim()) return;
+    // Existing published/scheduled chapters must never be silently demoted by draft autosave.
+    if (chapterEditingId && chapterOriginalStatus !== 'draft') return;
     const draftKey = 'pn-chapter-draft:' + user.userId + ':' + managedStory.id + ':' + (chapterEditingId || 'new');
     if (activeChapterDraftKey.current && activeChapterDraftKey.current !== draftKey) return;
     const signature = JSON.stringify([user.userId, managedStory.id, chapterEditingId, chapterTitle, chapterText, chapterThoughts]);
@@ -1075,7 +1079,7 @@ export default function App() {
       try {
         const result = await api.post('/api/comics/' + encodeURIComponent(managedStory.id) + '/chapters', {
           chapterId: chapterEditingId || undefined,
-          title: chapterTitle.trim(), content: chapterText, authorThoughts: chapterThoughts, status: 'draft'
+          title: chapterTitle.trim(), content: chapterText.trim(), authorThoughts: chapterThoughts.trim(), status: 'draft'
         });
         if (activeChapterDraftKey.current && activeChapterDraftKey.current !== draftKey) return;
         if (!chapterEditingId && result.data?.id) {
@@ -1089,7 +1093,7 @@ export default function App() {
       }
     }, 2500);
     return () => window.clearTimeout(timer);
-  }, [page,managedStory?.id,user?.userId,chapterEditingId,chapterTitle,chapterText,chapterThoughts]);
+  }, [page,managedStory?.id,user?.userId,chapterEditingId,chapterOriginalStatus,chapterTitle,chapterText,chapterThoughts]);
 
   if (loading)
     return (
@@ -1761,7 +1765,7 @@ export default function App() {
           </section>
         )}
         {page === 'writerChapter' && managedStory && managedStory.storyType==='novel' && (
-          <section className="chapter-editor-page"><header className="chapter-editor-header"><button className="outline-btn" onClick={()=>navigate('writerManage')}><ArrowLeft size={19}/></button><strong>{chapterText.trim().split(/\\s+/).filter(Boolean).length.toLocaleString()} Words</strong><span className="chapter-autosave-status">{chapterCloudStatus || (chapterDraftSavedAt ? "Saved on this device" : "Autosaving…")}</span><button className="gold-btn" onClick={()=>setChapterPreview(true)}>Next</button></header>{chapterPreview ? <div className="chapter-editor-preview"><h1>{chapterTitle}</h1><p>{chapterText}</p>{chapterThoughts&&<aside><b>Author's Thoughts</b><p>{chapterThoughts}</p></aside>}<button className="outline-btn" onClick={()=>setChapterPreview(false)}>Back to edit</button><button className="gold-btn" disabled={busy} onClick={()=>saveChapter('draft')}>Save Draft</button><button className="gold-btn" disabled={busy} onClick={()=>saveChapter('published')}>Publish chapter</button></div> : <div className="chapter-editor-sheet"><input className="chapter-title-input" value={chapterTitle} onChange={e=>setChapterTitle(e.target.value)} placeholder="Chapter title" maxLength={120}/><textarea className="chapter-writing-area" value={chapterText} onChange={e=>setChapterText(e.target.value)} placeholder="Start writing your chapter..." maxLength={50000}/><details className="author-thoughts-box"><summary><span>✎</span> Add Author's Thoughts　›</summary><textarea value={chapterThoughts} onChange={e=>setChapterThoughts(e.target.value)} placeholder="Share a note with your readers..." rows={4} maxLength={5000}/></details><div className="chapter-editor-bottom"><button className="outline-btn" onClick={()=>saveChapter('draft')} disabled={busy}>Save draft</button><button className="gold-btn" onClick={()=>saveChapter('published')} disabled={busy||!chapterText.trim()}>Publish Now</button><span>{chapterText.length.toLocaleString()} characters</span></div><div className="chapter-schedule-box"><label>Schedule chapter publication<input type="datetime-local" value={chapterScheduleAt} min={new Date(Date.now()+5*60*1000).toISOString().slice(0,16)} max={new Date(Date.now()+365*24*60*60*1000).toISOString().slice(0,16)} onChange={event=>setChapterScheduleAt(event.target.value)}/></label><button className="gold-btn" onClick={()=>saveChapter('scheduled')} disabled={busy||!chapterScheduleAt}>Schedule chapter</button></div></div>}
+          <section className="chapter-editor-page"><header className="chapter-editor-header"><button className="outline-btn" onClick={()=>navigate('writerManage')}><ArrowLeft size={19}/></button><strong>{chapterText.trim().split(/\\s+/).filter(Boolean).length.toLocaleString()} Words</strong><span className="chapter-autosave-status">{chapterCloudStatus || (chapterEditingId && chapterOriginalStatus !== 'draft' ? 'Device autosave only · save changes manually' : chapterDraftSavedAt ? "Saved on this device" : "Autosaving…")}</span><button className="gold-btn" onClick={()=>setChapterPreview(true)}>Next</button></header>{chapterPreview ? <div className="chapter-editor-preview"><h1>{chapterTitle}</h1><p>{chapterText}</p>{chapterThoughts&&<aside><b>Author's Thoughts</b><p>{chapterThoughts}</p></aside>}<button className="outline-btn" onClick={()=>setChapterPreview(false)}>Back to edit</button><button className="gold-btn" disabled={busy} onClick={()=>saveChapter('draft')}>Save Draft</button><button className="gold-btn" disabled={busy} onClick={()=>saveChapter('published')}>Publish chapter</button></div> : <div className="chapter-editor-sheet"><input className="chapter-title-input" value={chapterTitle} onChange={e=>setChapterTitle(e.target.value)} placeholder="Chapter title" maxLength={120}/><textarea className="chapter-writing-area" value={chapterText} onChange={e=>setChapterText(e.target.value)} placeholder="Start writing your chapter..." maxLength={50000}/><details className="author-thoughts-box"><summary><span>✎</span> Add Author's Thoughts　›</summary><textarea value={chapterThoughts} onChange={e=>setChapterThoughts(e.target.value)} placeholder="Share a note with your readers..." rows={4} maxLength={5000}/></details><div className="chapter-editor-bottom"><button className="outline-btn" onClick={()=>saveChapter('draft')} disabled={busy}>Save draft</button><button className="gold-btn" onClick={()=>saveChapter('published')} disabled={busy||!chapterText.trim()}>Publish Now</button><span>{chapterText.length.toLocaleString()} characters</span></div><div className="chapter-schedule-box"><label>Schedule chapter publication<input type="datetime-local" value={chapterScheduleAt} min={new Date(Date.now()+5*60*1000).toISOString().slice(0,16)} max={new Date(Date.now()+365*24*60*60*1000).toISOString().slice(0,16)} onChange={event=>setChapterScheduleAt(event.target.value)}/></label><button className="gold-btn" onClick={()=>saveChapter('scheduled')} disabled={busy||!chapterScheduleAt}>Schedule chapter</button></div></div>}
         </section>
         )
         }{page === 'privileges' && (
