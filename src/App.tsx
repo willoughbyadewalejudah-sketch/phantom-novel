@@ -442,7 +442,7 @@ export default function App() {
       setSaved(nextSaved);
       localStorage.setItem('pn-saved-stories',JSON.stringify(nextSaved));
       setDownloadedIds(ids=>ids.includes(comic.id)?ids:[...ids,comic.id]);
-      setOfflineStories(items=>[...items.filter(item=>item.comic.id!==comic.id),{comic:offlineComic,content:offlineContent,savedAt}]);
+      setOfflineStories(items=>[...items.filter(item=>item.comic.id!==comic.id),{comic:offlineComic,content:offlineContent,coverBlob,savedAt}]);
       notify('Download saved. Open it from Library → Downloads.');
     }catch(error){
       notify(error instanceof Error?error.message:'Download failed. Please try again with a stable connection.');
