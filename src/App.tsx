@@ -697,8 +697,7 @@ export default function App() {
       setAdminAiStoryId(storyId);
       setAdminAiTitle(String(result.data.title || ''));
       setAdminAiOutline(outline);
-      setAdminAiCoverPrompt(String(result.data.coverPrompt || ''));
-      await runAdminAiChapters(storyId,outline,1);
+      setAdminAiCoverPrompt(String(result.data.coverPrompt || ''));      await runAdminAiChapters(storyId,outline,1);
     } catch (error) {
       setAdminAiProgress('Generation paused. Your saved progress can be continued below.');
       notify(error instanceof Error ? error.message : 'The story could not be generated.');
@@ -1397,8 +1396,7 @@ export default function App() {
                 value={query}
                 onChange={e => setQuery(e.target.value)}
                 placeholder="Search stories or creators…"
-              />
-            </div>
+              />            </div>
             {visibleComics.length ? (
               <div className="comic-grid">
                 {visibleComics.map(c => (
@@ -1721,7 +1719,8 @@ export default function App() {
                       {writerChapters.map((chapter,index) => (
                         <div className="chapter-editor" key={index}>
                           <label>Chapter {index+1} title
-                            <input value={chapter.title} onChange={e => setWriterChapters(items => items.map((item,i) => i === index ? {...item,title:e.target.value} : item))} placeholder={`Chapter ${index+1}`} required />
+                            <input value={chapter.title} onChange={e => setWriterChapters(items => items.map((item,i) => i === index ? {...item,title:e.target.value} : item))} placeholder={`Chapter ${index+1}`} maxLength={120} required />
+                            <small className="muted">{chapter.title.length}/120 characters</small>
                           </label>
                           <label>Chapter text
                             <textarea value={chapter.content} onChange={e => setWriterChapters(items => items.map((item,i) => i === index ? {...item,content:e.target.value} : item))} rows={7} placeholder="Write your chapter here…" required />
@@ -2097,7 +2096,6 @@ export default function App() {
             </div>
           </section>
         )}
-
         {page === 'admin' && (
           <section>
             <BackButton onClick={() => navigate('profile')} />
