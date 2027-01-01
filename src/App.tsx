@@ -421,7 +421,6 @@ export default function App() {
         const url=String(asset.data?.url||'');
         if(!url)throw new Error('A comic panel could not be prepared. No incomplete offline copy was saved; please try again.');
         panels.push({id:panel.id,panelNumber:panel.panelNumber,url});
-        setDownloadProgress({id:comic.id,done:panels.length,total:sourcePanels.length});
       }
       if(comic.storyType!=='novel'&&sourcePanels.length===0)throw new Error('No comic panels were returned for this download. Please refresh and try again.');
       let coverBlob:Blob|undefined;
@@ -433,6 +432,7 @@ export default function App() {
         totalBytes+=blob.size;
         if(totalBytes>200*1024*1024)throw new Error('This story is larger than the 200 MB offline limit. No incomplete download was saved.');
         cachedPanels.push({...panel,blob});
+        setDownloadProgress({id:comic.id,done:cachedPanels.length,total:sourcePanels.length});
       }
       const offlineComic={...comic,cover:payload.cover||undefined};
       const offlineContent:StoryContent={chapters:payload.chapters||[],panels:cachedPanels};
