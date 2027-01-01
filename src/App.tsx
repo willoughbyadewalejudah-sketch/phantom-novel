@@ -252,9 +252,9 @@ export default function App() {
       setSubscriptionPromptOpen(false);
       return;
     }
-    const promptTimer = window.setInterval(() => setSubscriptionPromptOpen(true), 5 * 60 * 1000);
+    const promptTimer = window.setInterval(() => { if (document.visibilityState === 'visible' && !audioPlaying && page !== 'reader') setSubscriptionPromptOpen(true); }, 3 * 60 * 1000);
     return () => window.clearInterval(promptTimer);
-  }, [user, isOwner, nameRequired]);
+  }, [user, isOwner, nameRequired, audioPlaying, page]);
 
   useEffect(() => {
     if (!user) { setContinueReading(null); return; }
