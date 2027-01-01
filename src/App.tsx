@@ -2133,7 +2133,7 @@ export default function App() {
           <section className="modal-card break-reminder-card" role="dialog" aria-modal="true" aria-labelledby="break-reminder-title">
             <div className="vip-crown"><Clock3/></div>
             <span className="eyebrow">A LITTLE WELLNESS REMINDER</span>
-            <h2 id="break-reminder-title">Time for a little break?</h2>
+            <h2 id="break-reminder-title">Take a little break</h2>
             <p>You've been using Phantom Novels for one hour and thirty minutes. Take a moment to rest your eyes and stretch.</p>
             <button className="gold-btn" onClick={()=>{setBreakReminderOpen(false);activeUseSecondsRef.current=0;}}>I'll take a break</button>
             <button className="outline-btn" onClick={()=>{setBreakReminderOpen(false);activeUseSecondsRef.current=0;}}>Dismiss and continue</button>
