@@ -1281,3 +1281,23 @@ button {
 .comic-reader-episode img{display:block;width:100%;height:auto;object-fit:contain}
 .reader-episode-actions{display:flex;justify-content:center;padding:20px}
 @media(max-width:560px){.chapter-list-story{align-items:flex-start;padding:12px}.chapter-list-story>img,.chapter-list-cover{width:82px;height:112px}.chapter-list-story h1{font-size:23px}.reader-audio-toolbar,.comic-auto-toolbar{align-items:stretch}.reader-audio-toolbar>button,.comic-auto-toolbar>button{width:100%;justify-content:center}}
+
+
+/* Expanded personal library */
+.library-overview{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:18px 0 22px}
+.library-overview>div{display:grid;gap:5px;padding:15px 12px;border:1px solid var(--line);border-radius:15px;background:var(--panel);text-align:center}
+.library-overview b{font:26px 'DM Serif Display',serif;color:var(--gold)}
+.library-overview span{font-size:10px;color:var(--muted);font-weight:700}
+.library-tabs{display:flex;gap:8px;overflow-x:auto;padding-bottom:5px}
+.library-tabs button{white-space:nowrap}
+.library-continue-card{max-width:620px}
+.library-collection-header{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin:12px 0 18px}
+.library-collection-header p{margin:0;color:var(--muted);font-size:13px}
+.library-collections{display:grid;gap:10px}
+.library-collection-card{display:flex;align-items:center;gap:13px;width:100%;padding:15px;border:1px solid var(--line);border-radius:15px;background:var(--panel);color:var(--text);text-align:left}
+.collection-icon{width:42px;height:42px;display:grid;place-items:center;border-radius:13px;background:var(--panel3);color:var(--gold)}
+.library-collection-card>span:nth-child(2){display:grid;gap:5px;flex:1}
+.library-collection-card small{font-size:11px;color:var(--muted)}
+.downloaded-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:10px 13px;border:1px solid var(--green);border-radius:12px;background:transparent;color:var(--green);font-size:12px;font-weight:800}
+.library-story-card>.downloaded-btn{margin-top:8px}
+@media(max-width:520px){.library-overview{gap:7px}.library-overview>div{padding:12px 6px}.library-overview b{font-size:23px}.library-overview span{font-size:9px}.library-collection-header .gold-btn{width:100%;justify-content:center}}
