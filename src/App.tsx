@@ -1610,7 +1610,8 @@ export default function App() {
                     <select value={writerStoryType} onChange={e => setWriterStoryType(e.target.value as 'comic'|'novel')}><option value="comic">Comic</option><option value="novel">Novella</option></select>
                   </label>
                   <label>{writerStoryType === 'comic' ? 'Comic title' : 'Novella title'}
-                    <input value={writerTitle} onChange={e => setWriterTitle(e.target.value)} placeholder="Enter story title" required />
+                    <input value={writerTitle} onChange={e => setWriterTitle(e.target.value)} placeholder="Enter story title" required maxLength={120}/>
+                    <small className="muted">{writerTitle.length}/120 characters</small>
                   </label>
                   <label>Book cover (optional)
                     <input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => {
@@ -1634,15 +1635,15 @@ export default function App() {
                       <div className="section-title"><h3>Novella chapters</h3><button type="button" className="outline-btn" onClick={()=>setWriterChapters(items=>[...items,{title:'Chapter '+(items.length+1),content:''}])}><Plus size={15}/> Add chapter</button></div>
                       {writerChapters.map((chapter,index)=><div className="chapter-editor" key={index}>
                         <label>Chapter {index+1} title<input value={chapter.title} onChange={e=>setWriterChapters(items=>items.map((item,i)=>i===index?{...item,title:e.target.value}:item))} required/></label>
-                        <label>Chapter text<textarea value={chapter.content} onChange={e=>setWriterChapters(items=>items.map((item,i)=>i===index?{...item,content:e.target.value}:item))} rows={7} required/></label>
+                        <label>Chapter text<textarea value={chapter.content} onChange={e=>setWriterChapters(items=>items.map((item,i)=>i===index?{...item,content:e.target.value}:item))} rows={7} required/><small className="muted">{chapter.content.length.toLocaleString()} characters</small></label>
                         {writerChapters.length>1&&<button type="button" className="outline-btn" onClick={()=>setWriterChapters(items=>items.filter((_item,i)=>i!==index))}>Remove chapter</button>}
                       </div>)}
                     </div>
                   )}
                   <div className="writer-genre-field"><strong>Genres</strong><small>Select up to 3 genres that best describe your story.</small><div className="writer-genre-options">{genres.map(g=><button type="button" key={g} className={writerGenre.includes(g)?'selected':''} aria-pressed={writerGenre.includes(g)} onClick={()=>setWriterGenre(current=>current.includes(g)?current.filter(item=>item!==g):current.length>=3?current:[...current,g])}>{writerGenre.includes(g)&&<Check size={13}/>} {g}</button>)}</div><small>{writerGenre.length}/3 selected</small></div>
-                  <label>Story tags (optional)<input value={writerTags} onChange={e=>setWriterTags(e.target.value)} placeholder="magic, adventure, school life" maxLength={240}/><small className="muted">Separate tags with commas. Add up to 10 tags.</small></label>
+                  <label>Story tags (optional)<input value={writerTags} onChange={e=>setWriterTags(e.target.value)} placeholder="magic, adventure, school life" maxLength={240}/><small className="muted">Separate tags with commas. Add up to 10 tags. {writerTags.length}/240 characters.</small></label>
                   <div className="writer-genre-field"><strong>Content warnings (optional)</strong><small>Help readers know about potentially sensitive themes.</small><div className="writer-genre-options">{['Violence','Strong language','Mature themes','Scary scenes'].map(item=><button type="button" key={item} className={contentWarnings.includes(item)?'selected':''} onClick={()=>setContentWarnings(current=>current.includes(item)?current.filter(value=>value!==item):[...current,item])}>{contentWarnings.includes(item)&&<Check size={13}/>} {item}</button>)}</div></div>
-                  <label>Synopsis<textarea value={writerSynopsis} onChange={e=>setWriterSynopsis(e.target.value)} rows={4} placeholder="Introduce the story…" required/></label>
+                  <label>Synopsis<textarea value={writerSynopsis} onChange={e=>setWriterSynopsis(e.target.value)} rows={4} placeholder="Introduce the story…" required/><small className="muted">{writerSynopsis.length.toLocaleString()} characters</small></label>
                   <label>Optional scheduled publication time<input type="datetime-local" value={scheduleAt} min={new Date(Date.now()+5*60*1000).toISOString().slice(0,16)} onChange={e=>setScheduleAt(e.target.value)}/><small className="muted">Your story still needs owner approval.</small></label>
                   <button className="gold-btn" disabled={busy || writerGenre.length===0}>{busy?'Submitting…':'Submit for review'} <Upload size={16}/></button>
                 </form>
