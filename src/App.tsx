@@ -184,6 +184,10 @@ export default function App() {
   const [groqKeyInput, setGroqKeyInput] = useState('');
   const [groqKeyConfigured, setGroqKeyConfigured] = useState(false);
   const [groqKeySaving, setGroqKeySaving] = useState(false);
+  const [paystackPublicKeyInput, setPaystackPublicKeyInput] = useState('');
+  const [paystackSecretKeyInput, setPaystackSecretKeyInput] = useState('');
+  const [paystackTestConfigured, setPaystackTestConfigured] = useState(false);
+  const [paystackTestSaving, setPaystackTestSaving] = useState(false);
   const [adminAiGenres, setAdminAiGenres] = useState<string[]>(['Fantasy']);
   const [adminAiPremise, setAdminAiPremise] = useState('');
   const [adminAiChapterCount, setAdminAiChapterCount] = useState(10);
@@ -1130,6 +1134,7 @@ export default function App() {
       setAdminPin(pinInput); setPinVerified(true); setPinGateOpen(false); setPage('admin');
       window.scrollTo({top:0,behavior:'smooth'}); await loadQueue(pinInput);
       try { const keyStatus=await api.get('/api/admin/groq-key-status'); setGroqKeyConfigured(Boolean(keyStatus.data.configured)); } catch { setGroqKeyConfigured(false); }
+      try { const paymentStatus=await api.get('/api/admin/paystack-test-status'); setPaystackTestConfigured(Boolean(paymentStatus.data.configured)); } catch { setPaystackTestConfigured(false); }
     }
     catch(error){notify(error instanceof Error?error.message:'PIN check failed.');}
   }
@@ -1144,6 +1149,21 @@ export default function App() {
       notify('Groq API key saved securely. The key itself is not shown again.');
     } catch(error) { notify(error instanceof Error?error.message:'Could not save the Groq API key.'); }
     finally { setGroqKeySaving(false); }
+  }
+  async function savePaystackTestCredentials() {
+    const publicKey=paystackPublicKeyInput.trim();
+    const secretKey=paystackSecretKeyInput.trim();
+    if (!pinVerified) { notify('Verify your Admin PIN first.'); return; }
+    if (!/^pk_test_[A-Za-z0-9_-]{10,}$/.test(publicKey) || !/^sk_test_[A-Za-z0-9_-]{10,}$/.test(secretKey)) {
+      notify('Use both Paystack TEST keys: one pk_test_ public key and one sk_test_ secret key.'); return;
+    }
+    setPaystackTestSaving(true);
+    try {
+      await api.post('/api/admin/paystack-test-credentials',{pin:adminPin,publicKey,secretKey});
+      setPaystackPublicKeyInput(''); setPaystackSecretKeyInput(''); setPaystackTestConfigured(true);
+      notify('Paystack test keys saved securely. The secret key will not be shown again.');
+    } catch(error) { notify(error instanceof Error?error.message:'Could not save Paystack test keys.'); }
+    finally { setPaystackTestSaving(false); }
   }
   async function changeAdminPin() {
     if (!/^\d{6,12}$/.test(newPin)) { notify('New PIN must contain 6 to 12 digits.'); return; }
@@ -2298,7 +2318,19 @@ export default function App() {
                     <div className="profile-link"><div><b>Voucher purchases</b><span>Test voucher delivery and redemption</span></div></div>
                     <div className="profile-link"><div><b>Transactions</b><span>Payment status and transaction history</span></div></div>
                   </div>
-                  <p className="muted">No Paystack secret key is requested here yet. The secure server-side test connection and webhook verification must be implemented before checkout testing can begin.</p>
+                  <p className="muted">Only the adult who owns and manages the approved Paystack merchant account should enter these test credentials. The secret key is sent to the private server and stored in Supabase Vault; it is never shown again.</p>
+                  <label>Paystack test public key
+                    <input type="password" value={paystackPublicKeyInput} onChange={event=>setPaystackPublicKeyInput(event.target.value)} placeholder="pk_test_…" autoComplete="off" spellCheck={false} autoCapitalize="none" />
+                  </label>
+                  <label>Paystack test secret key
+                    <input type="password" value={paystackSecretKeyInput} onChange={event=>setPaystackSecretKeyInput(event.target.value)} placeholder="sk_test_…" autoComplete="new-password" spellCheck={false} autoCapitalize="none" />
+                  </label>
+                  <div className="owner-banner">
+                    <ShieldCheck />
+                    <div><b>{paystackTestConfigured ? 'Test credentials saved' : 'Test credentials not connected'}</b><span>{paystackTestConfigured ? 'Both test keys are stored securely. Live mode remains disabled.' : 'Both test keys are required. Do not enter live keys here.'}</span></div>
+                  </div>
+                  <button className="gold-btn" onClick={savePaystackTestCredentials} disabled={paystackTestSaving || !pinVerified || !paystackPublicKeyInput.trim() || !paystackSecretKeyInput.trim()}>{paystackTestSaving ? 'Saving securely…' : 'Save Paystack test keys'}</button>
+                  <p className="muted">This connects secure credential storage only. Checkout, payment verification, and webhook handling are separate steps and are not active yet.</p>
                 </div>
                 <div className="pin-card admin-ai-card">
                   <h3><ShieldCheck size={18} /> Groq API key</h3>
