@@ -216,8 +216,15 @@ async function hashPin(pin:string) {
   return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2,'0')).join('');
 }
 async function checkPin(pin:string) {
+  const {data:allowed,error:guardError} = await service.rpc('phantom_consume_admin_pin_attempt');
+  if (guardError || allowed !== true) return false;
   const [record] = await db.get<AdminSecurity>('admin_security',['owner'],{consistent:true});
-  return Boolean(record && (await hashPin(pin)) === record.pinHash);
+  const valid = Boolean(record && (await hashPin(pin)) === record.pinHash);
+  if (valid) {
+    const {error:resetError} = await service.rpc('phantom_reset_admin_pin_attempts');
+    if (resetError) console.error('Admin PIN attempt counter could not be reset.');
+  }
+  return valid;
 }
 async function ensureProfile(user:{userId:string;email?:string;name?:string}) {
   const [existing] = await db.get<Profile>('profiles',[user.userId],{consistent:true});
