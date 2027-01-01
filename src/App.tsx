@@ -2111,8 +2111,8 @@ export default function App() {
                 <div className="reader-chapter-navigation">
                   <span className="muted">Chapter {Math.max(1,storyContent.chapters.filter(ch=>!ch.status||ch.status==='published').sort((a,b)=>(a.chapterNumber||0)-(b.chapterNumber||0)).findIndex(ch=>ch.id===selectedChapter.id)+1)} of {storyContent.chapters.filter(ch=>!ch.status||ch.status==='published').length}</span>
                   <div className="reader-episode-actions">
-                    {storyContent.chapters.filter(ch=>!ch.status||ch.status==='published').sort((a,b)=>(a.chapterNumber||0)-(b.chapterNumber||0)).slice(Math.max(0,storyContent.chapters.filter(ch=>!ch.status||ch.status==='published').sort((a,b)=>(a.chapterNumber||0)-(b.chapterNumber||0)).findIndex(ch=>ch.id===selectedChapter.id)-1),storyContent.chapters.filter(ch=>!ch.status||ch.status==='published').sort((a,b)=>(a.chapterNumber||0)-(b.chapterNumber||0)).findIndex(ch=>ch.id===selectedChapter.id))).slice(0,1).map(ch=><button key={ch.id} className="outline-btn" onClick={()=>{stopNarration();setSelectedChapter(ch);window.scrollTo({top:0,behavior:'smooth'});}}>Previous chapter</button>)}
-                    {storyContent.chapters.filter(ch=>!ch.status||ch.status==='published').sort((a,b)=>(a.chapterNumber||0)-(b.chapterNumber||0)).slice(storyContent.chapters.filter(ch=>!ch.status||ch.status==='published').sort((a,b)=>(a.chapterNumber||0)-(b.chapterNumber||0)).findIndex(ch=>ch.id===selectedChapter.id)+1,storyContent.chapters.filter(ch=>!ch.status||ch.status==='published').sort((a,b)=>(a.chapterNumber||0)-(b.chapterNumber||0)).findIndex(ch=>ch.id===selectedChapter.id)+2).map(ch=><button key={ch.id} className="gold-btn" onClick={()=>{stopNarration();setSelectedChapter(ch);window.scrollTo({top:0,behavior:'smooth'});}}>Next chapter <ArrowLeft className="flip" size={16}/></button>)}
+                    {adjacentPublishedChapter(storyContent.chapters,selectedChapter.id,-1)&&<button className="outline-btn" onClick={()=>{const chapter=adjacentPublishedChapter(storyContent.chapters,selectedChapter.id,-1);if(chapter){stopNarration();setSelectedChapter(chapter);window.scrollTo({top:0,behavior:'smooth'});}}}>Previous chapter</button>}
+                    {adjacentPublishedChapter(storyContent.chapters,selectedChapter.id,1)&&<button className="gold-btn" onClick={()=>{const chapter=adjacentPublishedChapter(storyContent.chapters,selectedChapter.id,1);if(chapter){stopNarration();setSelectedChapter(chapter);window.scrollTo({top:0,behavior:'smooth'});}}}>Next chapter <ArrowLeft className="flip" size={16}/></button>}
                   </div>
                 </div>
               </> : <Empty title="Choose a chapter" text="Return to the chapter list and select a chapter to begin reading."/>
@@ -2412,6 +2412,13 @@ function ComicCard({
     </article>
   );
 }
+function adjacentPublishedChapter(chapters:StoryContent['chapters'],currentId:string,direction:-1|1) {
+  const ordered=chapters.filter(ch=>!ch.status||ch.status==='published').sort((a,b)=>(a.chapterNumber||0)-(b.chapterNumber||0));
+  const index=ordered.findIndex(ch=>ch.id===currentId);
+  if(index<0)return null;
+  return ordered[index+direction]||null;
+}
+
 function ChapterDiscussion({comicId,chapterNumber,content,user,onSignIn,onBookmark,onProgress}:{comicId:string;chapterNumber:number;content:string;user:User|null;onSignIn:()=>void;onBookmark:(index:number,text:string)=>void;onProgress:(index:number)=>void}) {
   const [comments,setComments]=useState<any[]>([]);
   const [drafts,setDrafts]=useState<Record<string,string>>({});
