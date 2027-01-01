@@ -138,6 +138,7 @@ export default function App() {
   const [homeStoryTab, setHomeStoryTab] = useState<'Novel'|'Comic'>('Novel');
   const [homeGenre, setHomeGenre] = useState('All');
   const [libraryTab, setLibraryTab] = useState<'Saved' | 'Reading' | 'Downloads' | 'Collections'>('Saved');
+  const [libraryRefreshing, setLibraryRefreshing] = useState(false);
   const [saved, setSaved] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('pn-saved-stories')||'[]'); } catch { return []; } });
   const [downloadedIds, setDownloadedIds] = useState<string[]>([]);
   const [downloadingId, setDownloadingId] = useState('');
@@ -344,6 +345,29 @@ export default function App() {
     }, 80);
     return () => window.clearInterval(timer);
   }, [page, selected?.id, selected?.storyType, autoScrollEnabled, autoScrollSpeed]);
+
+  async function refreshLibraryData() {
+    if (libraryRefreshing) return;
+    setLibraryRefreshing(true);
+    try {
+      const [storyResult, offlineIds] = await Promise.all([api.get('/api/comics'), listOfflineStoryIds()]);
+      setComics(storyResult.data.items || []);
+      setDownloadedIds(offlineIds);
+      if (user) {
+        const [progressResult, listsResult] = await Promise.all([api.get('/api/reading/continue'), api.get('/api/reading-lists')]);
+        setContinueReading(progressResult.data.comic ? progressResult.data : null);
+        setReadingLists(listsResult.data.items || []);
+      } else {
+        setContinueReading(null);
+        setReadingLists([]);
+      }
+      notify('Your Library is up to date.');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Library could not be refreshed. Please try again.');
+    } finally {
+      setLibraryRefreshing(false);
+    }
+  }
 
   useEffect(()=>{listOfflineStoryIds().then(setDownloadedIds).catch(()=>{});},[]);
   function addToLibrary(comic:Comic){const next=saved.includes(comic.id)?saved:[...saved,comic.id];setSaved(next);localStorage.setItem('pn-saved-stories',JSON.stringify(next));notify('Added to your Library.');}
@@ -1457,7 +1481,7 @@ export default function App() {
 
         {page === 'library' && (
           <section className="advanced-library">
-            <PageHeading eyebrow="YOUR PERSONAL SHELF" title="My Library" subtitle="Your saved stories, reading progress, downloads and personal collections." />
+            <div className="library-heading-row"><PageHeading eyebrow="YOUR PERSONAL SHELF" title="My Library" subtitle="Your saved stories, reading progress, downloads and personal collections." /><button className="outline-btn" onClick={()=>void refreshLibraryData()} disabled={libraryRefreshing}>{libraryRefreshing?'Refreshing…':<><RefreshCw size={15}/> Refresh Library</>}</button></div>
             <div className="library-overview">
               <div><b>{saved.length}</b><span>Saved stories</span></div>
               <div><b>{downloadedIds.length}</b><span>Offline downloads</span></div>
@@ -2086,8 +2110,8 @@ export default function App() {
                 <div className="reader-chapter-navigation">
                   <span className="muted">Chapter {Math.max(1,storyContent.chapters.filter(ch=>!ch.status||ch.status==='published').sort((a,b)=>(a.chapterNumber||0)-(b.chapterNumber||0)).findIndex(ch=>ch.id===selectedChapter.id)+1)} of {storyContent.chapters.filter(ch=>!ch.status||ch.status==='published').length}</span>
                   <div className="reader-episode-actions">
-                    {storyContent.chapters.filter(ch=>!ch.status||ch.status==='published').sort((a,b)=>(a.chapterNumber||0)-(b.chapterNumber||0)).filter(ch=>(ch.chapterNumber||0)<(selectedChapter.chapterNumber||0)).slice(-1).map(ch=><button key={ch.id} className="outline-btn" onClick={()=>{stopNarration();setSelectedChapter(ch);window.scrollTo({top:0,behavior:'smooth'});}}>Previous chapter</button>)}
-                    {storyContent.chapters.filter(ch=>!ch.status||ch.status==='published').sort((a,b)=>(a.chapterNumber||0)-(b.chapterNumber||0)).filter(ch=>(ch.chapterNumber||0)>(selectedChapter.chapterNumber||0)).slice(0,1).map(ch=><button key={ch.id} className="gold-btn" onClick={()=>{stopNarration();setSelectedChapter(ch);window.scrollTo({top:0,behavior:'smooth'});}}>Next chapter <ArrowLeft className="flip" size={16}/></button>)}
+                    {storyContent.chapters.filter(ch=>!ch.status||ch.status==='published').sort((a,b)=>(a.chapterNumber||0)-(b.chapterNumber||0)).slice(Math.max(0,storyContent.chapters.filter(ch=>!ch.status||ch.status==='published').sort((a,b)=>(a.chapterNumber||0)-(b.chapterNumber||0)).findIndex(ch=>ch.id===selectedChapter.id)-1),storyContent.chapters.filter(ch=>!ch.status||ch.status==='published').sort((a,b)=>(a.chapterNumber||0)-(b.chapterNumber||0)).findIndex(ch=>ch.id===selectedChapter.id))).slice(0,1).map(ch=><button key={ch.id} className="outline-btn" onClick={()=>{stopNarration();setSelectedChapter(ch);window.scrollTo({top:0,behavior:'smooth'});}}>Previous chapter</button>)}
+                    {storyContent.chapters.filter(ch=>!ch.status||ch.status==='published').sort((a,b)=>(a.chapterNumber||0)-(b.chapterNumber||0)).slice(storyContent.chapters.filter(ch=>!ch.status||ch.status==='published').sort((a,b)=>(a.chapterNumber||0)-(b.chapterNumber||0)).findIndex(ch=>ch.id===selectedChapter.id)+1,storyContent.chapters.filter(ch=>!ch.status||ch.status==='published').sort((a,b)=>(a.chapterNumber||0)-(b.chapterNumber||0)).findIndex(ch=>ch.id===selectedChapter.id)+2).map(ch=><button key={ch.id} className="gold-btn" onClick={()=>{stopNarration();setSelectedChapter(ch);window.scrollTo({top:0,behavior:'smooth'});}}>Next chapter <ArrowLeft className="flip" size={16}/></button>)}
                   </div>
                 </div>
               </> : <Empty title="Choose a chapter" text="Return to the chapter list and select a chapter to begin reading."/>
