@@ -598,6 +598,7 @@ export default function App() {
     await playChapterAudio(startIndex,chapters,selected);
   }
   function navigate(next: Page) {
+    if (next === 'writer' && user && !readerAgreementAccepted) { setAgreementKind('reader'); return; }
     if (next === 'writer' && user && !authorAgreementAccepted) { setAgreementKind('author'); return; }
     if (next === 'admin') {
       if (!isOwner) { notify('Owner access only.'); return; }
