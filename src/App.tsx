@@ -1513,6 +1513,18 @@ export default function App() {
                   />
                   <ProfileLink icon={<Library/>} title="Reading lists" desc="Organise stories into your own collections" onClick={()=>navigate('readingLists')}/>
                   <ProfileLink
+                    icon={<ShieldCheck />}
+                    title="Reader Rights & Guidelines"
+                    desc="Review the rules for reading and using Phantom Novels"
+                    onClick={() => setAgreementKind('reader')}
+                  />
+                  <ProfileLink
+                    icon={<FileText />}
+                    title="Author Rights & Guidelines"
+                    desc="Review the rules for publishing stories"
+                    onClick={() => setAgreementKind('author')}
+                  />
+                  <ProfileLink
                     icon={<BookOpen />}
                     title="Be a Writer"
                     desc="Your comics, submissions and drafts"
