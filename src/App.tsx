@@ -130,6 +130,8 @@ export default function App() {
     localStorage.getItem('pn-theme') === 'light' ? 'light' : 'dark'
   );
   const [query, setQuery] = useState('');
+  const [homeStoryTab, setHomeStoryTab] = useState<'Novel'|'Comic'>('Novel');
+  const [homeGenre, setHomeGenre] = useState('All');
   const [libraryTab, setLibraryTab] = useState<'Saved' | 'Reading' | 'Downloads' | 'Collections'>('Saved');
   const [saved, setSaved] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('pn-saved-stories')||'[]'); } catch { return []; } });
   const [downloadedIds, setDownloadedIds] = useState<string[]>([]);
@@ -231,6 +233,7 @@ export default function App() {
       ),
     [comics, query]
   );
+  const homeStories = useMemo(() => visibleComics.filter(story => (story.storyType === 'novel' ? 'Novel' : 'Comic') === homeStoryTab && (homeGenre === 'All' || (story.genres?.length ? story.genres : [story.genre || '']).some(item => item.toLowerCase() === homeGenre.toLowerCase()))), [visibleComics, homeStoryTab, homeGenre]);
   const recommendedComics = useMemo(() => {
     const preferences = profile?.genrePreferences || [];
     return comics.filter(comic =>
@@ -1162,18 +1165,25 @@ export default function App() {
                 </button>
               )}
             </div>
+            <div className="home-story-switch" role="tablist" aria-label="Story type">
+              <button className={homeStoryTab==='Novel'?'active':''} onClick={()=>setHomeStoryTab('Novel')}>Novel</button>
+              <button className={homeStoryTab==='Comic'?'active':''} onClick={()=>setHomeStoryTab('Comic')}>Comic</button>
+            </div>
+            <div className="home-genre-rail" aria-label="Filter by genre">
+              {['All','Fantasy','Romance','Horror','Action','Mystery','Adventure'].map(genre=><button key={genre} className={homeGenre===genre?'active':''} onClick={()=>setHomeGenre(genre)}>{genre}</button>)}
+            </div>
             <div className="section-title">
               <div>
                 <span className="eyebrow">YOUR NEXT ADVENTURE</span>
-                <h2>Featured stories</h2>
+                <h2>{homeGenre==='All'?'Featured '+(homeStoryTab==='Novel'?'novels':'comics'):homeGenre+' '+(homeStoryTab==='Novel'?'novels':'comics')}</h2>
               </div>
               <button className="text-btn" onClick={() => navigate('explore')}>
                 See all <ArrowLeft className="flip" size={16} />
               </button>
             </div>
-            {visibleComics.length ? (
+            {homeStories.length ? (
               <div className="comic-grid">
-                {visibleComics.map(comic => (
+                {homeStories.map(comic => (
                   <ComicCard
                     key={comic.id}
                     comic={comic}
