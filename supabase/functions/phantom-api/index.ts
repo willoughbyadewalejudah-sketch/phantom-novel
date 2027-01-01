@@ -114,6 +114,19 @@ const secrets:any = {
     const envKey = Deno.env.get("LLAMA_API_KEY") || Deno.env.get("GROQ_API_KEY");
     if (envKey && envKey.trim()) return true;
     try { await this.readGroqKey(); return true; } catch { return false; }
+  },
+  async readPaystackTestCredentials() {
+    const {data,error:err}=await service.rpc("phantom_get_paystack_test_credentials");
+    if(err || !data || typeof data.publicKey!=="string" || typeof data.secretKey!=="string") throw new Error("Missing Paystack test credentials");
+    return {publicKey:data.publicKey,secretKey:data.secretKey};
+  },
+  async savePaystackTestCredentials(publicKey:string,secretKey:string) {
+    const {data,error:err}=await service.rpc("phantom_set_paystack_test_credentials",{p_public_key:publicKey,p_secret_key:secretKey});
+    if(err || data!==true) throw new Error("Could not save Paystack test credentials");
+    return true;
+  },
+  async hasPaystackTestCredentials() {
+    try { await this.readPaystackTestCredentials(); return true; } catch { return false; }
   }
 };
 function router(routes:Record<string,any[]>) {
@@ -1082,6 +1095,18 @@ export const handler = router({
     if (!/^gsk_[A-Za-z0-9_-]{20,}$/.test(apiKey)) return error('That does not look like a valid Groq API key.',400);
     try { await secrets.saveGroqKey(apiKey); return json({ok:true,configured:true}); }
     catch { return error('The key could not be saved securely. No key value was returned.',500); }
+  }],
+  'GET /api/admin/paystack-test-status': [requireAuth(),ownerOnly(),async () => {
+    return json({configured:await secrets.hasPaystackTestCredentials(),mode:'test',liveEnabled:false});
+  }],
+  'POST /api/admin/paystack-test-credentials': [requireAuth(),ownerOnly(),async ctx => {
+    const body=ctx.body as {pin?:string;publicKey?:string;secretKey?:string};
+    if (!await checkPin(String(body.pin||''))) return error('Admin PIN required.',401);
+    const publicKey=String(body.publicKey||'').trim(), secretKey=String(body.secretKey||'').trim();
+    if (!/^pk_test_[A-Za-z0-9_-]{10,}$/.test(publicKey) || publicKey.length>300) return error('Enter a valid Paystack test public key.',400);
+    if (!/^sk_test_[A-Za-z0-9_-]{10,}$/.test(secretKey) || secretKey.length>500) return error('Enter a valid Paystack test secret key. Live keys are not accepted here.',400);
+    try { await secrets.savePaystackTestCredentials(publicKey,secretKey); return json({ok:true,configured:true,mode:'test',liveEnabled:false}); }
+    catch { return error('The Paystack test keys could not be saved securely. No key value was returned.',500); }
   }],
   'POST /api/admin/ai/create-story': [requireAuth(),ownerOnly(),requireAuthorAgreement(),async ctx => {
     const body = ctx.body as {pin?:string;genres?:string[];premise?:string;chapterCount?:number;wordsPerChapter?:number};
