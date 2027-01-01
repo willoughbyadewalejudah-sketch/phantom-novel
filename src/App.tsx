@@ -2534,8 +2534,12 @@ function StoryReviews({comicId,user,onSignIn}:{comicId:string;user:User|null;onS
   useEffect(()=>{void refresh();},[comicId]);
   async function submit(){
     if(!user){onSignIn();return;}
+    if(busy)return;
+    const cleanBody=body.trim();
+    if(!cleanBody){alert('Write a short review before submitting.');return;}
+    if(cleanBody.length>1200){alert('Reviews must be 1,200 characters or fewer.');return;}
     setBusy(true);
-    try{await api.post('/api/comics/'+encodeURIComponent(comicId)+'/reviews',{rating,body});setBody('');await refresh();}
+    try{await api.post('/api/comics/'+encodeURIComponent(comicId)+'/reviews',{rating,body:cleanBody});setBody('');await refresh();}
     catch(error){alert(error instanceof Error?error.message:'Review could not be saved.');}
     finally{setBusy(false);}
   }
@@ -2543,7 +2547,7 @@ function StoryReviews({comicId,user,onSignIn}:{comicId:string;user:User|null;onS
     <h2>Reader ratings & reviews</h2>
     <p className="review-average">{count?average.toFixed(1)+' / 5 · '+count+' review(s)':'Be the first to review this story'}</p>
     {reviews.map(item=><article className="reader-review" key={item.id}><b>{item.displayName}</b><span>{'★'.repeat(item.rating)}{'☆'.repeat(5-item.rating)}</span><p>{item.body}</p></article>)}
-    <div className="review-compose"><b>Share your rating</b><div className="rating-picker">{[1,2,3,4,5].map(value=><button type="button" key={value} className={value<=rating?'chosen':''} onClick={()=>setRating(value)}>★</button>)}</div><textarea value={body} onChange={event=>setBody(event.target.value)} maxLength={1200} placeholder="What did you think of this story?"/><button className="gold-btn" onClick={submit} disabled={busy}>{busy?'Saving…':'Submit review'}</button></div>
+    <div className="review-compose"><b>Share your rating</b><div className="rating-picker">{[1,2,3,4,5].map(value=><button type="button" key={value} className={value<=rating?'chosen':''} onClick={()=>setRating(value)}>★</button>)}</div><textarea value={body} onChange={event=>setBody(event.target.value)} maxLength={1200} placeholder="What did you think of this story?"/><button className="gold-btn" onClick={submit} disabled={busy||!body.trim()}>{busy?'Saving…':'Submit review'}</button></div>
   </section>;
 }
 
