@@ -25,6 +25,7 @@ import {
   Volume2,
   Pause,
   Square,
+  Clock3,
 } from 'lucide-react';
 
 type User = { userId: string; email?: string; name?: string; picture?: string; role?: string };
@@ -113,6 +114,8 @@ export default function App() {
   const [audioPlaying, setAudioPlaying] = useState(false);
   const [audioPaused, setAudioPaused] = useState(false);
   const [audioLoading, setAudioLoading] = useState(false);
+  const [breakReminderOpen, setBreakReminderOpen] = useState(false);
+  const activeUseSecondsRef = useRef(0);
   const [audioVoice, setAudioVoice] = useState(() => localStorage.getItem('pn-audio-voice') || 'en-US-AriaNeural');
   const narrationAudioRef = useRef<HTMLAudioElement | null>(null);
   const narrationCancelledRef = useRef(false);
@@ -255,6 +258,15 @@ export default function App() {
     const off = notifications.onMessage(payload => notify(payload.notification?.title || 'You have a new Phantom Novels update.'));
     return () => off();
   }, []);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      activeUseSecondsRef.current += 1;
+      if (activeUseSecondsRef.current >= 90 * 60 && !audioPlaying && !breakReminderOpen) setBreakReminderOpen(true);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [audioPlaying, breakReminderOpen]);
 
   useEffect(() => {
     if (!user || isOwner || nameRequired) {
@@ -2112,6 +2124,19 @@ export default function App() {
       {nameRequired && user && (<div className="modal-backdrop name-gate"><div className="modal-card preference-gate">{preferenceStep ? <><div className="preference-brand"><div className="vip-crown"><Crown/></div><span>PHANTOM <b>NOVELS</b></span><small>Read · Write · Earn</small></div><h2>Choose Your Preferences</h2><p>Help us personalize your reading experience.</p><div className="preference-section"><h3>Gender Preference</h3><small>Select the gender you prefer in the stories you read.</small><div className="gender-options">{genderOptions.map(option=><button type="button" key={option} className={genderPreference===option?'selected':''} onClick={()=>setGenderPreference(option)} aria-pressed={genderPreference===option}>{option}</button>)}</div></div><div className="preference-section"><h3>Genre Preference</h3><small>Select the genres you enjoy · multiple choice</small><div className="genre-options">{genres.map(genre=><button type="button" key={genre} className={genrePreferences.includes(genre)?'selected':''} onClick={()=>setGenrePreferences(current=>current.includes(genre)?current.filter(item=>item!==genre):[...current,genre])} aria-pressed={genrePreferences.includes(genre)}>{genrePreferences.includes(genre)&&<Check size={14}/>} {genre}</button>)}</div></div><button className="gold-btn" onClick={()=>{if(!genderPreference||genrePreferences.length===0){notify('Choose a gender preference and at least one genre.');return;}setPreferenceStep(false);}}>Continue <ArrowLeft className="continue-arrow" size={17}/></button><small className="preference-footnote">You can change these later in your profile settings.</small></> : <><div className="vip-crown"><UserRound/></div><h2>Choose your Phantom name</h2><p>This name appears on your profile and stories. Each name can belong to only one account.</p><label>Display name<input value={nameInput} onChange={e=>setNameInput(e.target.value)} maxLength={24} placeholder="Choose a unique name" autoComplete="nickname"/></label><button className="gold-btn" onClick={claimDisplayName} disabled={busy}>{busy?'Saving…':'Reserve my name'}</button><button className="outline-btn" onClick={()=>setPreferenceStep(true)}>Back to preferences</button></>}</div></div>)}
       {editProfileOpen && (<div className="modal-backdrop" onClick={()=>setEditProfileOpen(false)}><div className="modal-card profile-edit-modal" onClick={e=>e.stopPropagation()}><button className="close-btn" onClick={()=>setEditProfileOpen(false)}><X/></button><h2>Edit profile</h2><div className={`profile-avatar edit-avatar frame-${avatarFrame}`}>{avatarPreview ? <img src={avatarPreview} alt="Profile preview"/> : (editName || 'P').slice(0,1).toUpperCase()}</div><label>Profile picture<input type="file" accept="image/*" onChange={e=>chooseAvatar(e.target.files?.[0])}/><small>JPG, PNG or WebP · up to 2 MB</small></label><label>Display name<input value={editName} onChange={e=>setEditName(e.target.value)} maxLength={24}/><small>Your name must be unique across Phantom Novels.</small></label><label>Avatar frame<select value={avatarFrame} onChange={e=>setAvatarFrame(e.target.value)}><option value="gold">Gold frame</option><option value="violet">Violet frame</option><option value="rose">Rose frame</option><option value="plain">No frame</option></select></label><button className="gold-btn" onClick={saveProfile} disabled={busy}>{busy?'Saving…':'Save profile'}</button></div></div>)}
       {pinGateOpen && (<div className="modal-backdrop" onClick={() => setPinGateOpen(false)}><div className="modal-card" onClick={e => e.stopPropagation()}><div className="vip-crown"><ShieldCheck/></div><h2>{pinSetupMode ? 'Create your Admin PIN' : 'Enter Admin PIN'}</h2><p>{pinSetupMode ? 'Set a private 6–12 digit PIN. This will be required each time you open the Admin Dashboard.' : 'Enter your private PIN to unlock the Admin Dashboard on this phone.'}</p><input className="pin-entry" type="password" inputMode="numeric" autoComplete="off" maxLength={12} value={pinInput} onChange={e => setPinInput(e.target.value.replace(/\D/g,'').slice(0,12))} placeholder="6–12 digit PIN"/><button className="gold-btn" onClick={submitAdminPin}>{pinSetupMode ? 'Set PIN and continue' : 'Unlock dashboard'}</button><button className="outline-btn" onClick={() => setPinGateOpen(false)}>Cancel</button></div></div>)}
+      {breakReminderOpen && (
+        <div className="modal-backdrop" role="presentation">
+          <section className="modal-card break-reminder-card" role="dialog" aria-modal="true" aria-labelledby="break-reminder-title">
+            <div className="vip-crown"><Clock3/></div>
+            <span className="eyebrow">A LITTLE WELLNESS REMINDER</span>
+            <h2 id="break-reminder-title">Time for a little break?</h2>
+            <p>You've been using Phantom Novels for one hour and thirty minutes. Take a moment to rest your eyes and stretch.</p>
+            <button className="gold-btn" onClick={()=>{setBreakReminderOpen(false);activeUseSecondsRef.current=0;}}>I'll take a break</button>
+            <button className="outline-btn" onClick={()=>{setBreakReminderOpen(false);activeUseSecondsRef.current=0;}}>Dismiss and continue</button>
+            <small>This reminder never interrupts audio narration. Time is counted only while the app is visible.</small>
+          </section>
+        </div>
+      )}
       {subscriptionPromptOpen && user && !isOwner && (
         <div className="modal-backdrop" onClick={() => setSubscriptionPromptOpen(false)}>
           <div className="modal-card" onClick={event => event.stopPropagation()}>
