@@ -146,6 +146,7 @@ export default function App() {
   const [downloadedIds, setDownloadedIds] = useState<string[]>([]);
   const [offlineStories, setOfflineStories] = useState<OfflineStory[]>([]);
   const [downloadingId, setDownloadingId] = useState('');
+  const [downloadProgress, setDownloadProgress] = useState<{id:string;done:number;total:number}|null>(null);
   const [installPrompt, setInstallPrompt] = useState<any>(null);
   const [isInstalled, setIsInstalled] = useState(() =>
     window.matchMedia('(display-mode: standalone)').matches || Boolean((navigator as any).standalone)
@@ -378,7 +379,41 @@ export default function App() {
   function addToLibrary(comic:Comic){const next=saved.includes(comic.id)?saved:[...saved,comic.id];setSaved(next);localStorage.setItem('pn-saved-stories',JSON.stringify(next));notify('Added to your Library.');}
   function removeSavedStory(id:string){const next=saved.filter(item=>item!==id);setSaved(next);localStorage.setItem('pn-saved-stories',JSON.stringify(next));notify('Story removed from your saved shelf. Any offline download is kept.');}
   async function removeOfflineDownload(id:string){if(!window.confirm('Remove this downloaded copy from this device? Your saved story will remain.'))return;try{await deleteOfflineStory(id);setOfflineStories(items=>items.filter(item=>item.comic.id!==id));setDownloadedIds(ids=>ids.filter(item=>item!==id));notify('Offline copy removed. Your saved story is unchanged.');}catch(error){notify(error instanceof Error?error.message:'Could not remove this offline copy.');}}
-  async function downloadStory(comic:Comic){if(downloadingId)return;setDownloadingId(comic.id);try{const result=await api.get('/api/comics/'+encodeURIComponent(comic.id)+'/offline');const payload=result.data as {cover?:string;chapters?:StoryContent['chapters'];panels?:{id:string;panelNumber:number}[]};const panels=[] as StoryContent['panels'];for(const panel of payload.panels||[]){const asset=await api.get('/api/comics/'+encodeURIComponent(comic.id)+'/offline-panel/'+panel.panelNumber);panels.push({id:panel.id,panelNumber:panel.panelNumber,url:String(asset.data.url||'')});}const offlineComic={...comic,cover:payload.cover||undefined};const offlineContent:StoryContent={chapters:payload.chapters||[],panels};await putOfflineStory({comic:offlineComic,content:offlineContent,savedAt:new Date().toISOString()});const nextSaved=saved.includes(comic.id)?saved:[...saved,comic.id];setSaved(nextSaved);localStorage.setItem('pn-saved-stories',JSON.stringify(nextSaved));setDownloadedIds(ids=>ids.includes(comic.id)?ids:[...ids,comic.id]);setOfflineStories(items=>[...items.filter(item=>item.comic.id!==comic.id),{comic:offlineComic,content:offlineContent,savedAt:new Date().toISOString()}]);notify('Downloaded. This story is now available offline in your Library.');}catch(error){notify(error instanceof Error?error.message:'Download failed. Please try again with a stable connection.');}finally{setDownloadingId('');}}
+  async function downloadStory(comic:Comic){
+    if(downloadingId)return;
+    setDownloadingId(comic.id);
+    setDownloadProgress({id:comic.id,done:0,total:0});
+    try{
+      const result=await api.get('/api/comics/'+encodeURIComponent(comic.id)+'/offline');
+      const payload=result.data as {cover?:string;chapters?:StoryContent['chapters'];panels?:{id:string;panelNumber:number}[]};
+      const sourcePanels=payload.panels||[];
+      setDownloadProgress({id:comic.id,done:0,total:sourcePanels.length});
+      const panels=[] as StoryContent['panels'];
+      for(const panel of sourcePanels){
+        const asset=await api.get('/api/comics/'+encodeURIComponent(comic.id)+'/offline-panel/'+panel.panelNumber);
+        const url=String(asset.data?.url||'');
+        if(!url)throw new Error('A comic panel could not be prepared. No incomplete offline copy was saved; please try again.');
+        panels.push({id:panel.id,panelNumber:panel.panelNumber,url});
+        setDownloadProgress({id:comic.id,done:panels.length,total:sourcePanels.length});
+      }
+      if(comic.storyType!=='novel'&&sourcePanels.length===0)throw new Error('No comic panels were returned for this download. Please refresh and try again.');
+      const offlineComic={...comic,cover:payload.cover||undefined};
+      const offlineContent:StoryContent={chapters:payload.chapters||[],panels};
+      const savedAt=new Date().toISOString();
+      await putOfflineStory({comic:offlineComic,content:offlineContent,savedAt});
+      const nextSaved=saved.includes(comic.id)?saved:[...saved,comic.id];
+      setSaved(nextSaved);
+      localStorage.setItem('pn-saved-stories',JSON.stringify(nextSaved));
+      setDownloadedIds(ids=>ids.includes(comic.id)?ids:[...ids,comic.id]);
+      setOfflineStories(items=>[...items.filter(item=>item.comic.id!==comic.id),{comic:offlineComic,content:offlineContent,savedAt}]);
+      notify('Download saved. Open it from Library → Downloads.');
+    }catch(error){
+      notify(error instanceof Error?error.message:'Download failed. Please try again with a stable connection.');
+    }finally{
+      setDownloadingId('');
+      setDownloadProgress(null);
+    }
+  }
 
   useEffect(() => {
     if (page !== 'missions' || !user) return;
@@ -1497,7 +1532,7 @@ export default function App() {
             <div className="tabs library-tabs">
               {(['Saved','Reading','Downloads','Collections'] as const).map(tab=><button key={tab} className={libraryTab===tab?'active':''} onClick={()=>setLibraryTab(tab)}>{tab}</button>)}
             </div>
-            {libraryTab==='Saved' && (saved.length ? <div className="comic-grid">{comics.filter(c=>saved.includes(c.id)).map(c=><div className="library-story-card" key={c.id}><ComicCard comic={c} onOpen={()=>openComic(c)} onCreator={()=>openCreator(c.authorId)}/><button className={downloadedIds.includes(c.id)?'downloaded-btn':'outline-btn'} disabled={downloadingId===c.id||downloadedIds.includes(c.id)} onClick={()=>downloadStory(c)}>{downloadingId===c.id?'Downloading…':downloadedIds.includes(c.id)?<><Check size={15}/> Downloaded</>:<><Download size={15}/> Download for offline</>}</button><button className="outline-btn" onClick={()=>removeSavedStory(c.id)}>Remove from saved</button></div>)}{saved.filter(id=>!comics.some(c=>c.id===id)).map(id=><div className="library-story-card" key={id} style={{padding:16,border:'1px solid var(--line)',borderRadius:14,background:'var(--card)',display:'grid',gap:10}}><b>Saved story unavailable</b><small style={{color:'var(--muted)',lineHeight:1.5}}>This story is no longer in the current catalogue. If you downloaded it, find it in Downloads.</small><button className="outline-btn" onClick={()=>removeSavedStory(id)}>Remove from saved</button></div>)}</div> : <Empty title="Your shelf is empty" text="Save a published novel or comic from its story page and it will appear here." />)}
+            {libraryTab==='Saved' && (saved.length ? <div className="comic-grid">{comics.filter(c=>saved.includes(c.id)).map(c=><div className="library-story-card" key={c.id}><ComicCard comic={c} onOpen={()=>openComic(c)} onCreator={()=>openCreator(c.authorId)}/><button className={downloadedIds.includes(c.id)?'downloaded-btn':'outline-btn'} disabled={downloadingId===c.id||downloadedIds.includes(c.id)} onClick={()=>downloadStory(c)}>{downloadingId===c.id?(downloadProgress?.id===c.id&&downloadProgress.total>0?'Downloading '+downloadProgress.done+'/'+downloadProgress.total+'…':'Preparing download…'):downloadedIds.includes(c.id)?<><Check size={15}/> Downloaded</>:<><Download size={15}/> Download for offline</>}</button><button className="outline-btn" onClick={()=>removeSavedStory(c.id)}>Remove from saved</button></div>)}{saved.filter(id=>!comics.some(c=>c.id===id)).map(id=><div className="library-story-card" key={id} style={{padding:16,border:'1px solid var(--line)',borderRadius:14,background:'var(--card)',display:'grid',gap:10}}><b>Saved story unavailable</b><small style={{color:'var(--muted)',lineHeight:1.5}}>This story is no longer in the current catalogue. If you downloaded it, find it in Downloads.</small><button className="outline-btn" onClick={()=>removeSavedStory(id)}>Remove from saved</button></div>)}</div> : <Empty title="Your shelf is empty" text="Save a published novel or comic from its story page and it will appear here." />)}
             {libraryTab==='Reading' && (continueReading?.comic ? <button className="continue-reading-card library-continue-card" onClick={()=>openComic(continueReading.comic)}><span className="eyebrow">CONTINUE READING</span><b>{continueReading.comic.title}</b><small>{continueReading.progress?.chapterNumber?'Chapter '+continueReading.progress.chapterNumber:'Your last reading position'}</small><span className="continue-reading-action">Continue where you stopped →</span></button> : <Empty title="Nothing in progress yet" text="When you start reading a story, your latest reading position will appear here." />)}
             {libraryTab==='Downloads' && (offlineStories.length ? <div className="comic-grid">{offlineStories.map(item=><div className="library-story-card" key={item.comic.id}><ComicCard comic={item.comic} onOpen={()=>openComic(item.comic)} onCreator={()=>openCreator(item.comic.authorId)}/><span className="downloaded-btn"><Check size={15}/> Available offline</span><small className="offline-saved-at">Saved {new Date(item.savedAt).toLocaleDateString()}</small><button className="outline-btn" onClick={()=>removeOfflineDownload(item.comic.id)}>Remove download</button></div>)}</div> : <Empty title="No offline downloads yet" text="Download a story from your saved shelf to read it without an internet connection." />)}
             {libraryTab==='Collections' && (user ? <><div className="library-collection-header"><p>Organise your favourite stories into personal shelves.</p><button className="gold-btn" onClick={()=>navigate('readingLists')}>Manage collections <Plus size={15}/></button></div>{readingLists.length ? <div className="library-collections">{readingLists.map(list=><button className="library-collection-card" key={list.id} onClick={()=>navigate('readingLists')}><span className="collection-icon"><Library size={20}/></span><span><b>{list.title}</b><small>{(list.stories||[]).length} stories · Personal collection</small></span><span className="chevron">›</span></button>)}</div> : <Empty title="Create your first collection" text="Make collections for fantasy favourites, stories to read later, or any theme you like." />}</> : <SignInPanel onSignIn={signIn}/>)}
