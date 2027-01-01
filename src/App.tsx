@@ -2277,6 +2277,29 @@ export default function App() {
                     </span>
                   </div>
                 </div>
+                <div className="pin-card admin-ai-card" aria-label="Payment settings test mode">
+                  <h3><ShieldCheck size={18} /> Payment Settings</h3>
+                  <p>Paystack test mode is selected for development. This area is for preparing and checking payment flows without collecting real money.</p>
+                  <div className="owner-banner">
+                    <ShieldCheck />
+                    <div>
+                      <b>Test mode · Live payments disabled</b>
+                      <span>No real charges will be made from this development setup.</span>
+                    </div>
+                  </div>
+                  <div className="ai-story-settings">
+                    <div><b>Payment provider</b><p className="muted">Paystack</p></div>
+                    <div><b>Environment</b><p className="muted">Test / Sandbox</p></div>
+                  </div>
+                  <div className="section-title"><h3>Payment features being prepared</h3></div>
+                  <div className="profile-links">
+                    <div className="profile-link"><div><b>Coin purchases</b><span>Test checkout and verified coin delivery</span></div></div>
+                    <div className="profile-link"><div><b>Premium subscriptions</b><span>Test subscription activation and expiry</span></div></div>
+                    <div className="profile-link"><div><b>Voucher purchases</b><span>Test voucher delivery and redemption</span></div></div>
+                    <div className="profile-link"><div><b>Transactions</b><span>Payment status and transaction history</span></div></div>
+                  </div>
+                  <p className="muted">No Paystack secret key is requested here yet. The secure server-side test connection and webhook verification must be implemented before checkout testing can begin.</p>
+                </div>
                 <div className="pin-card admin-ai-card">
                   <h3><ShieldCheck size={18} /> Groq API key</h3>
                   <p>Enter your key here. It is sent directly to the private server and stored encrypted in Supabase Vault. It is never saved in this browser or shown back on screen.</p>
