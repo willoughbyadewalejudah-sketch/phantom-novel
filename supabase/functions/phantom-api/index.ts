@@ -127,13 +127,28 @@ const secrets:any = {
   },
   async hasPaystackTestCredentials() {
     try { await this.readPaystackTestCredentials(); return true; } catch { return false; }
+  },
+  async readPaystackWebhookSecret() {
+    const {data,error:err}=await service.rpc("phantom_get_paystack_test_webhook_secret");
+    if(err || typeof data!=="string" || !data) throw new Error("Missing Paystack webhook signing secret");
+    return data;
+  },
+  async savePaystackWebhookSecret(value:string) {
+    const {data,error:err}=await service.rpc("phantom_set_paystack_test_webhook_secret",{p_secret:value});
+    if(err || data!==true) throw new Error("Could not save Paystack webhook signing secret");
+    return true;
+  },
+  async hasPaystackWebhookSecret() {
+    try { await this.readPaystackWebhookSecret(); return true; } catch { return false; }
   }
 };
 function router(routes:Record<string,any[]>) {
   return async (req:Request) => {
     if(req.method==="OPTIONS") return new Response("ok",{headers:CORS});
     const url=new URL(req.url), path=url.pathname.replace(/^.*\/phantom-api/,"")||"/";
-    let body:any={}; if(req.method!=="GET"&&req.method!=="HEAD") body=await req.json().catch(()=>({}));
+    const isPaystackWebhook=req.method==="POST" && path==="/api/paystack/webhook";
+    const rawWebhookBody=isPaystackWebhook ? new Uint8Array(await req.arrayBuffer()) : null;
+    let body:any={}; if(req.method!=="GET"&&req.method!=="HEAD"&&!isPaystackWebhook) body=await req.json().catch(()=>({}));
     let user:any=null; const token=(req.headers.get("Authorization")||"").replace(/^Bearer\s+/i,"");
     if(token) { const {data}=await anon.auth.getUser(token); const u=data?.user; if(u) user={userId:u.id,email:u.email,name:u.user_metadata?.full_name||u.user_metadata?.name||u.email?.split("@")[0],picture:u.user_metadata?.avatar_url||u.user_metadata?.picture}; }
     for(const [key,handlers] of Object.entries(routes)) {
@@ -142,7 +157,7 @@ function router(routes:Record<string,any[]>) {
       const params:any={}; let matches=true;
       for(let i=0;i<expected.length;i++) { if(expected[i].startsWith(":")) params[expected[i].slice(1)]=decodeURIComponent(actual[i]); else if(expected[i]!==actual[i]) { matches=false; break; } }
       if(!matches) continue;
-      const ctx:any={req,body,params,user};
+      const ctx:any={req,body,params,user,rawWebhookBody};
       for(const fn of handlers) { const result=await fn(ctx); if(result instanceof Response) return new Response(result.body,{status:result.status,headers:{...CORS,...Object.fromEntries(result.headers.entries())}}); }
       return json({ok:true});
     }
@@ -290,7 +305,45 @@ async function listFollowsFor(userId:string, field:'followerId'|'authorId') {
   return page.items.filter(item => item[field] === userId);
 }
 
+async function verifyPaystackWebhookSignature(rawBody:Uint8Array,header:string,secret:string) {
+  const fields=header.split(',').map(value=>value.trim());
+  const timestamp=fields.find(value=>value.startsWith('t='))?.slice(2);
+  const signatures=fields.filter(value=>value.startsWith('v1=')).map(value=>value.slice(3).split(':').pop()||'');
+  const seconds=Number(timestamp);
+  if(!timestamp || !Number.isFinite(seconds) || Math.abs(Date.now()/1000-seconds)>300 || !signatures.length) return false;
+  const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(secret),{name:'HMAC',hash:'SHA-512'},false,['sign']);
+  const prefix=new TextEncoder().encode(timestamp+'.');
+  const payload=new Uint8Array(prefix.length+rawBody.length); payload.set(prefix); payload.set(rawBody,prefix.length);
+  const digest=new Uint8Array(await crypto.subtle.sign('HMAC',key,payload));
+  const expected=Array.from(digest).map(value=>value.toString(16).padStart(2,'0')).join('');
+  return signatures.some(signature=>{
+    if(!/^[a-f0-9]{128}$/i.test(signature)) return false;
+    let mismatch=0; for(let i=0;i<expected.length;i++) mismatch |= expected.charCodeAt(i)^signature.toLowerCase().charCodeAt(i);
+    return mismatch===0;
+  });
+}
+
 export const handler = router({
+  'POST /api/paystack/webhook': [async ctx => {
+    if (!(ctx.rawWebhookBody instanceof Uint8Array) || ctx.rawWebhookBody.length===0) return error('Invalid webhook body.',400);
+    const signature=ctx.req.headers.get('Paystack-Signature') || '';
+    if (!signature) return error('Missing Paystack signature.',401);
+    let webhookSecret:string;
+    try { webhookSecret=await secrets.readPaystackWebhookSecret(); }
+    catch { return error('Paystack test webhook signing secret is not configured.',503); }
+    if (!(await verifyPaystackWebhookSignature(ctx.rawWebhookBody,signature,webhookSecret))) return error('Invalid Paystack webhook signature.',401);
+    let event:any;
+    try { event=JSON.parse(new TextDecoder().decode(ctx.rawWebhookBody)); }
+    catch { return error('Invalid webhook JSON.',400); }
+    const eventId=String(event?.data?.id || event?.data?.reference || crypto.randomUUID());
+    const recordId='paystack_test_'+String(event.event||'event')+'_'+eventId;
+    const [existing]=await db.get<{id:string}>('paystack_webhook_events',[recordId],{consistent:true});
+    if(!existing) {
+      const [saved]=await db.tx.add('paystack_webhook_events',[{id:recordId,provider:'paystack',mode:'test',event:String(event.event||'unknown'),reference:String(event?.data?.reference||''),receivedAt:new Date().toISOString()}]);
+      if(!saved) return error('Webhook receipt could not be recorded.',500);
+    }
+    return json({received:true,duplicate:Boolean(existing)});
+  }],
   'POST /api/internal/publish-scheduled': [async ctx => {
     const supplied = String(ctx.req.headers.get('x-phantom-cron-secret') || '');
     if (!supplied) return error('Forbidden.',403);
@@ -1097,7 +1150,7 @@ export const handler = router({
     catch { return error('The key could not be saved securely. No key value was returned.',500); }
   }],
   'GET /api/admin/paystack-test-status': [requireAuth(),ownerOnly(),async () => {
-    return json({configured:await secrets.hasPaystackTestCredentials(),mode:'test',liveEnabled:false});
+    return json({configured:await secrets.hasPaystackTestCredentials(),webhookConfigured:await secrets.hasPaystackWebhookSecret(),mode:'test',liveEnabled:false});
   }],
   'POST /api/admin/paystack-test-credentials': [requireAuth(),ownerOnly(),async ctx => {
     const body=ctx.body as {pin?:string;publicKey?:string;secretKey?:string};
@@ -1107,6 +1160,14 @@ export const handler = router({
     if (!/^sk_test_[A-Za-z0-9_-]{10,}$/.test(secretKey) || secretKey.length>500) return error('Enter a valid Paystack test secret key. Live keys are not accepted here.',400);
     try { await secrets.savePaystackTestCredentials(publicKey,secretKey); return json({ok:true,configured:true,mode:'test',liveEnabled:false}); }
     catch { return error('The Paystack test keys could not be saved securely. No key value was returned.',500); }
+  }],
+  'POST /api/admin/paystack-test-webhook-secret': [requireAuth(),ownerOnly(),async ctx => {
+    const body=ctx.body as {pin?:string;signingSecret?:string};
+    if (!await checkPin(String(body.pin||''))) return error('Admin PIN required.',401);
+    const signingSecret=String(body.signingSecret||'').trim();
+    if (!/^whsec_[A-Za-z0-9_-]{16,}$/.test(signingSecret) || signingSecret.length>500) return error('Enter a valid Paystack test webhook signing secret.',400);
+    try { await secrets.savePaystackWebhookSecret(signingSecret); return json({ok:true,webhookConfigured:true,mode:'test'}); }
+    catch { return error('The webhook signing secret could not be saved securely.',500); }
   }],
   'POST /api/admin/ai/create-story': [requireAuth(),ownerOnly(),requireAuthorAgreement(),async ctx => {
     const body = ctx.body as {pin?:string;genres?:string[];premise?:string;chapterCount?:number;wordsPerChapter?:number};
